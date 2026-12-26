@@ -1,11 +1,14 @@
 # Makes a release of the version named in KonaWidget.cs, signs it, and with -Publish puts it on GitHub, where every copy of him finds it within a day.
-param([Parameter(Mandatory)][string]$Notes, [string]$Key, [string]$Out = "$env:TEMP\KonaWidget release", [switch]$Publish)
+param([string]$Notes, [string]$Key, [string]$Out = "$env:TEMP\KonaWidget release", [switch]$Publish)
 $ErrorActionPreference = 'Stop'
 if (-not $Key) { $Key = Join-Path (Split-Path $PSScriptRoot) 'Update key - keep private.xml' } # kept outside this folder, so it can't be uploaded
 $code = [IO.File]::ReadAllText("$PSScriptRoot\KonaWidget.cs")
 $version = [regex]::Match($code, 'const string Version = "(\d+\.\d+\.\d+)"').Groups[1].Value
 $public = [regex]::Match($code, 'const string Key = "([^"]+)"').Groups[1].Value
 if (-not $version -or -not $public) { throw 'no version or key in KonaWidget.cs' }
+# what he says is new, unless other words are given; a version with nothing in news.txt needs some
+if (-not $Notes) { $Notes = [regex]::Match([IO.File]::ReadAllText("$PSScriptRoot\news.txt"), "(?m)^$([regex]::Escape($version))\r?\n((?:- .*(?:\r?\n|$))+)").Groups[1].Value.Trim() }
+if (-not $Notes) { throw "nothing about $version in news.txt, so give -Notes" }
 if ($Publish) {
     if (git -C $PSScriptRoot status --porcelain) { throw 'commit the changes first' }
     if ((git -C $PSScriptRoot rev-parse HEAD) -ne (git -C $PSScriptRoot rev-parse '@{u}')) { throw 'push the changes first' }
@@ -24,7 +27,7 @@ $signature = $rsa.SignData($what, 'SHA256')
 $check = New-Object Security.Cryptography.RSACryptoServiceProvider; $check.PersistKeyInCsp = $false; $check.FromXmlString($public)
 if (-not $check.VerifyData($what, 'SHA256', $signature)) { throw 'this key does not belong to the one in KonaWidget.cs' }
 [IO.File]::WriteAllText($note, "$version`n$size`n$hash`n$([Convert]::ToBase64String($signature))`n")
-"made version $version, $size bytes"
+"made version $version, $size bytes"; $Notes
 
 if ($Publish) {
     # hidden until both files are up, so nobody finds half a release

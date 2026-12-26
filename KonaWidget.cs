@@ -28,6 +28,7 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        if (args.Length == 0 && Setup.LivesElsewhere()) return;
         one = new Mutex(true, "KonaWidget", out only);
         var from = Handover.Read(args); // started by the version he is taking over from, which is still on screen
         if (!only && from == null) return;
@@ -275,9 +276,13 @@ class BirthdayBox : Form
 {
     readonly ComboBox month = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 }, day = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 70 };
     readonly Button ok = new Button { Text = "Save", AutoSize = true, Enabled = false, DialogResult = DialogResult.OK };
+    readonly CheckBox folder = new CheckBox { AutoSize = true, Checked = true, Text = "Give him a folder of his own" }, startup = new CheckBox { AutoSize = true, Checked = true, Text = "Start him with Windows" };
+    public bool OwnFolder { get { return folder.Parent != null && folder.Checked; } }
+    public bool Startup { get { return startup.Checked; } }
     public int Chosen { get { return month.SelectedIndex < 0 || day.SelectedIndex < 0 ? 0 : (month.SelectedIndex + 1) * 100 + day.SelectedIndex + 1; } }
 
-    public BirthdayBox(Icon icon, int now)
+    // welcome: he is new here, so settle him in as well; homeless: he sits among other files, such as in Downloads
+    public BirthdayBox(Icon icon, int now, bool welcome = false, bool homeless = false)
     {
         Text = "Your birthday"; Icon = icon; Font = SystemFonts.MessageBoxFont; AutoScaleMode = AutoScaleMode.Dpi; AutoScaleDimensions = new SizeF(96, 96); FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterScreen; TopMost = true; MaximizeBox = MinimizeBox = false; Padding = new Padding(16); AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink; AcceptButton = ok;
@@ -287,6 +292,16 @@ class BirthdayBox : Form
         var all = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill };
         all.Controls.Add(new Label { AutoSize = true, Text = "When is your birthday?" }); all.Controls.Add(pick);
         all.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(320, 0), Text = "He'll throw you a party on the day. The date stays on this computer, and you can change it from his menu." });
+        if (welcome)
+        {
+            Text = "Welcome to KonaWidget"; ok.Text = "All set"; startup.Margin = new Padding(3, 12, 3, 0); folder.Margin = new Padding(3, 18, 3, 0);
+            if (homeless)
+            {
+                all.Controls.Add(folder);
+                all.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(300, 0), Margin = new Padding(20, 2, 3, 0), ForeColor = SystemColors.GrayText, Text = "So he doesn't get lost when you tidy up. The file you opened moves there, and you'll find him in the Start menu." });
+            }
+            all.Controls.Add(startup);
+        }
         ok.Anchor = AnchorStyles.Right; ok.Margin = new Padding(3, 14, 3, 0); all.Controls.Add(ok); Controls.Add(all);
         month.SelectedIndexChanged += delegate { Days(); };
         day.SelectedIndexChanged += delegate { ok.Enabled = Chosen != 0; };
@@ -1077,7 +1092,7 @@ class Scene
 // New versions come from the project's page on GitHub. Each is signed with a key that only its author has, and he takes nothing else.
 static class Updates
 {
-    public const string Version = "1.0.0";
+    public const string Version = "1.1.0";
     const string Home = "https://github.com/ksaulnivr/KonaWidget/releases/";
     const string Key = "<RSAKeyValue><Modulus>mbOEQ66PSKhVsx9btjt81wPIowcjfvA3JpwbX5eImj4H7b/VCi9lSQAvpU2REX5UTXFe8XjqfkCOgcz2jWwRFZb4g6CG6qa1bnDQfiNaKhwE5MxoYc4WxEUKR3AjlLTIocCNajR/SnPTVvuT4/828LA0GgI+bJIA2wt6/32n4G7MG4P9dq9W1eouirpAiilKP3gKkKQupN5DoIVAn/PyaoaC1ifrTB4L5WSe2JEsRjdPbD60XvuZ7UMFI0iwSxtUBRSe4XPzJklUzJeZLVO0kj8DncssVMwYWV7f3E5qcgKVtteXPE7xL6+ZMSbGGvd0ku70rt/ouKCRbQ77Ihbs7Ztj4XFTBhsWYsRgMZeGdTD/xFhmN5FeWM7CkKyPNZudWlV7jkGHZALnMKcG/mfvcuM61wuO92nF1QPF6+a1EjuK1owi2rk8wQtCLNgMKzeIdgSjsxidzlxJdTO7w/4BZsFlJjU6wWveQKPqeuejugRGifjYjlVF+g5gwApTNJ+5</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
     public static readonly string Exe = Application.ExecutablePath, Fresh = Exe + ".new",
@@ -1117,11 +1132,162 @@ static class Updates
     public static void Clear() { try { File.Delete(Fresh); } catch { } }
 }
 
+// A place of his own on a new computer: a folder, a line in the Start menu, and starting with Windows.
+static class Setup
+{
+    static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "KonaWidget");
+    static readonly string Link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "KonaWidget.lnk");
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "KonaWidget";
+    public static readonly string Exe = Path.Combine(Folder, "KonaWidget.exe"), Settings = Path.Combine(Folder, "settings.txt");
+
+    static bool Home { get { return string.Equals(Updates.Exe, Exe, StringComparison.OrdinalIgnoreCase); } }
+    // among other people's files?
+    public static bool Homeless
+    {
+        get
+        {
+            if (Home) return false;
+            string here = Path.GetDirectoryName(Updates.Exe);
+            try { foreach (var f in Directory.GetFileSystemEntries(here)) { string n = Path.GetFileName(f); if (f != Updates.Exe && f != Updates.Previous && f != Updates.Fresh && n != "settings.txt" && n != "desktop.ini") return true; } } catch { }
+            return Path.GetPathRoot(here) == here || here == Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) || string.Equals(Path.GetFileName(here), "Downloads", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    // a fresh download opened by someone who already has him: start the one they have, brought up to this version
+    public static bool LivesElsewhere()
+    {
+        try
+        {
+            if (Home || File.Exists(Path.Combine(Path.GetDirectoryName(Updates.Exe), "settings.txt")) || !File.Exists(Exe) || !File.Exists(Settings)) return false;
+            if (new System.Version(FileVersionInfo.GetVersionInfo(Exe).FileVersion) < Assembly.GetExecutingAssembly().GetName().Version) try { Copy(); } catch (IOException) { } // he is running; he'll update himself
+            Process.Start(new ProcessStartInfo(Exe) { UseShellExecute = false, WorkingDirectory = Folder }); return true;
+        }
+        catch { return false; }
+    }
+
+    static void Copy() { string half = Exe + ".new"; File.WriteAllBytes(half, File.ReadAllBytes(Updates.Exe)); if (File.Exists(Exe)) File.Delete(Exe); File.Move(half, Exe); }
+    public static void MoveIn() { Directory.CreateDirectory(Folder); Copy(); }
+    public static void MoveOut() { foreach (var f in new[] { Exe, Exe + ".new", Settings, Link }) try { File.Delete(f); } catch { } try { Directory.Delete(Folder); } catch { } }
+
+    public static bool Starts(string exe) { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && string.Equals(k.GetValue(RunName) as string, "\"" + exe + "\"", StringComparison.OrdinalIgnoreCase); }
+    public static void Start(string exe, bool on) { using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) if (on) k.SetValue(RunName, "\"" + exe + "\""); else k.DeleteValue(RunName, false); }
+
+    public static void AddLink()
+    {
+        var link = (Native.IShellLink)new Native.ShellLink(); link.SetPath(Exe); link.SetWorkingDirectory(Folder); link.SetDescription("A cat for your taskbar");
+        ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(Link, true); Marshal.ReleaseComObject(link);
+    }
+
+    // the file he was opened from, once he has moved out of it; only if it is the very same one
+    public static bool Tidy(string old)
+    {
+        try { if (Home && File.Exists(old) && !string.Equals(old, Exe, StringComparison.OrdinalIgnoreCase) && Hash(old) == Hash(Exe)) File.Delete(old); return true; } catch { return false; }
+    }
+    static string Hash(string file) { using (var sha = SHA256.Create()) using (var f = File.OpenRead(file)) return Convert.ToBase64String(sha.ComputeHash(f)); }
+}
+
+// news.txt: a version number on a line, then what is new in it, a line each starting with a dash; the newest version first
+static class News
+{
+    public static List<string> Since(string seen)
+    {
+        var all = new List<string>(); System.Version from, at = null; if (!System.Version.TryParse(seen, out from)) from = new System.Version(1, 0, 0);
+        using (var r = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("news.txt"), Encoding.UTF8))
+            for (string l; (l = r.ReadLine()) != null; )
+                if (l.StartsWith("- ")) { if (at != null && at > from && at <= new System.Version(Updates.Version)) all.Add(l.Substring(2).Trim()); }
+                else if (l.Trim() != "") at = new System.Version(l.Trim());
+        return all;
+    }
+    // the newest there is to tell, for the menu
+    public static List<string> Latest()
+    {
+        var all = new List<string>(); int versions = 0;
+        using (var r = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("news.txt"), Encoding.UTF8))
+            for (string l; (l = r.ReadLine()) != null; ) if (l.StartsWith("- ")) all.Add(l.Substring(2).Trim()); else if (l.Trim() != "" && ++versions > 1) break;
+        return all;
+    }
+}
+
+// What's new, in a speech bubble over his head. It pops up out of him, stays until it is clicked, and goes back in.
+class Bubble : Form
+{
+    static readonly Color Paper = Color.FromArgb(0xff, 0xf6, 0xe0), Edge = Color.FromArgb(0x33, 0x36, 0x42), Shade = Color.FromArgb(0xec, 0xdc, 0xb8), Ink = Color.FromArgb(0x2b, 0x2d, 0x37), Paw = Color.FromArgb(0xc9, 0x6f, 0x4a);
+    static readonly string[] Print = { "..#.#..", "..#.#..", "#.....#", "#.###.#", ".#####.", ".#####." };
+    const int Tail = 5; static readonly double[] Grow = { .2, .5, .8, 1.04, 1 };
+    readonly int u; readonly Font bold, plain; readonly string title; readonly List<string> lines; readonly int[] tops; readonly int button; // u: screen pixels per block
+    readonly int w, h; int tip; int step; bool leaving; readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 45 };
+
+    public Bubble(string title, List<string> lines, int block, float dpi)
+    {
+        this.title = title; this.lines = lines; u = Math.Max(3, Math.Min(5, Math.Max(block, (int)Math.Round(3 * dpi / 96)))); float k = dpi / 96;
+        bold = new Font("Segoe UI", 16 * k, FontStyle.Bold, GraphicsUnit.Pixel); plain = new Font("Segoe UI", 14 * k, GraphicsUnit.Pixel);
+        Text = "What's new"; AccessibleName = title + ". " + string.Join(" ", lines); FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; DoubleBuffered = true; BackColor = Paper; Cursor = Cursors.Hand;
+        int wide = (int)(270 * k), y = 4 * u + TextRenderer.MeasureText(title, bold).Height + u; tops = new int[lines.Count];
+        for (int i = 0; i < lines.Count; i++) { tops[i] = y; y += TextRenderer.MeasureText(lines[i], plain, new Size(wide, 9999), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 2 * u; }
+        button = y + u; y = button + TextRenderer.MeasureText("OK", plain).Height + 5 * u;
+        w = (wide + 15 * u) / u + 1; h = y / u + 1; ClientSize = new Size(w * u, (h + Tail) * u); tip = w / 2; Reshape();
+        timer.Tick += delegate { if (leaving) { if (--step < 0) { timer.Stop(); Close(); return; } } else if (step < Grow.Length - 1) step++; else { timer.Stop(); } Reshape(); Invalidate(); };
+        Click += delegate { Withdraw(); };
+    }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x80 | 0x8 | 0x8000000; return p; } }
+    protected override void OnShown(EventArgs e) { base.OnShown(e); timer.Start(); }
+    protected override void OnFormClosed(FormClosedEventArgs e) { timer.Dispose(); bold.Dispose(); plain.Dispose(); base.OnFormClosed(e); }
+    void Withdraw() { if (leaving) return; leaving = true; step = Grow.Length - 2; timer.Start(); }
+
+    // over his head, and never off the side of the screen
+    public void Sit(Rectangle him, Rectangle screen)
+    {
+        int x = him.Left + him.Width * 6 / 10, left = Math.Max(screen.Left + 4, Math.Min(screen.Right - Width - 4, x - Width / 2));
+        tip = Math.Max(6, Math.Min(w - 7, (x - left) / u)); Location = new Point(left, Math.Max(screen.Top, him.Top - Height + 4 * u)); Reshape(); Invalidate();
+    }
+
+    // the bubble in blocks as it is now: rows from the top, each a first and last column
+    List<int[]> Rows()
+    {
+        double g = Grow[Math.Max(0, step)]; int ww = Math.Min(w, (int)Math.Round(w * g)), hh = Math.Min(h, (int)Math.Round(h * g)), x0 = (int)Math.Round((tip - 1) * (1 - ww / (double)w)), y0 = h - hh; var rows = new List<int[]>();
+        for (int y = 0; y < hh; y++) { int d = Math.Min(y, hh - 1 - y), cut = d == 0 ? 3 : d == 1 ? 2 : d == 2 ? 1 : 0; rows.Add(new[] { y0 + y, x0 + cut, x0 + ww - 1 - cut }); }
+        for (int y = 0; y < Tail; y++) rows.Add(new[] { h + y, tip - (Tail - 1 - y) / 2 - (y == Tail - 1 ? 0 : 1), tip + (Tail - 1 - y) / 2 });
+        return rows;
+    }
+    void Reshape()
+    {
+        var path = new System.Drawing.Drawing2D.GraphicsPath(System.Drawing.Drawing2D.FillMode.Winding); foreach (var r in Rows()) path.AddRectangle(new Rectangle(r[1] * u, r[0] * u, (r[2] - r[1] + 1) * u, u));
+        var old = Region; Region = new Region(path); path.Dispose(); if (old != null) old.Dispose();
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var rows = Rows(); var g = e.Graphics; var inside = new HashSet<long>(); foreach (var r in rows) for (int x = r[1]; x <= r[2]; x++) inside.Add(((long)r[0] << 32) | (uint)x);
+        Func<int, int, bool> on = (x, y) => inside.Contains(((long)y << 32) | (uint)x);
+        using (var paper = new SolidBrush(Paper)) using (var edge = new SolidBrush(Edge)) using (var shade = new SolidBrush(Shade)) using (var paw = new SolidBrush(Paw))
+        {
+            g.FillRectangle(paper, ClientRectangle);
+            foreach (var r in rows) for (int x = r[1]; x <= r[2]; x++)
+                {
+                    int y = r[0]; bool rim = !on(x - 1, y) || !on(x + 1, y) || !on(x, y - 1) || !on(x, y + 1);
+                    if (rim) g.FillRectangle(edge, x * u, y * u, u, u); else if (y < h && (!on(x, y + 2) || !on(x + 2, y))) g.FillRectangle(shade, x * u, y * u, u, u);
+                }
+            if (step != Grow.Length - 1 || leaving) return;
+            int left = 5 * u; TextRenderer.DrawText(g, title, bold, new Point(left - u, 4 * u), Ink, Paper, TextFormatFlags.NoPrefix);
+            for (int i = 0; i < lines.Count; i++)
+            {
+                int v = Math.Max(2, u * 2 / 3), py = tops[i] + (plain.Height - 6 * v) / 2 + 1;
+                for (int y = 0; y < Print.Length; y++) for (int x = 0; x < Print[y].Length; x++) if (Print[y][x] == '#') g.FillRectangle(paw, left + x * v, py + y * v, v, v);
+                TextRenderer.DrawText(g, lines[i], plain, new Rectangle(left + 6 * u, tops[i], w * u - left - 9 * u, 9999), Ink, Paper, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+            }
+            var word = TextRenderer.MeasureText("OK", plain); int bw = (word.Width + 6 * u) / u * u, bh = (word.Height + 2 * u) / u * u, bx = w * u - bw - 5 * u;
+            g.FillRectangle(edge, bx + u, button, bw - 2 * u, bh); g.FillRectangle(edge, bx, button + u, bw, bh - 2 * u); using (var face = new SolidBrush(Paw)) g.FillRectangle(face, bx + u, button + u, bw - 2 * u, bh - 2 * u);
+            TextRenderer.DrawText(g, "OK", plain, new Rectangle(bx, button, bw, bh), Color.White, Paw, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+    }
+}
+
 // How one version passes him to the next. The new one starts unseen, gets as far as drawing him, and says it is ready; the old one leaves
 // only once the new one is on screen. If that never happens, the old one puts itself back.
 class Handover
 {
     EventWaitHandle ready, go, shown; Process next; DateTime until; string version;
+    public bool Moving; public string Original; // he is moving into his own folder; the file he was opened from
     public string Pose, TryPose, TryWeather, TryTime; public DateTime Began; public double NextPose, Snow, Wet;
 
     void Open(string name) { ready = Event(name + "-ready"); go = Event(name + "-go"); shown = Event(name + "-shown"); }
@@ -1134,10 +1300,18 @@ class Handover
     {
         string name = "KonaWidget-" + Guid.NewGuid().ToString("N"); version = v; Open(name);
         try { File.Replace(Updates.Fresh, Updates.Exe, Updates.Previous, true); } catch { if (!File.Exists(Updates.Exe)) Undo(); throw; }
+        Launch(name, Updates.Exe);
+    }
+    public void Move()
+    {
+        string name = "KonaWidget-" + Guid.NewGuid().ToString("N"); Moving = true; Open(name); Launch(name, Setup.Exe);
+    }
+    void Launch(string name, string exe)
+    {
         try
         {
-            next = Process.Start(new ProcessStartInfo(Updates.Exe, string.Join(" ", "after", name, Began.Ticks.ToString(CultureInfo.InvariantCulture), Pose, Word(NextPose), Word(TryPose), Word(TryWeather), Word(TryTime), Word(Snow), Word(Wet)))
-                { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(Updates.Exe) });
+            next = Process.Start(new ProcessStartInfo(exe, string.Join(" ", "after", name, Began.Ticks.ToString(CultureInfo.InvariantCulture), Pose, Word(NextPose), Word(TryPose), Word(TryWeather), Word(TryTime), Word(Snow), Word(Wet)) + (Moving ? " \"" + Updates.Exe + "\"" : ""))
+                { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) });
             until = DateTime.UtcNow.AddSeconds(45);
         }
         catch (Exception e) { Undo(); throw new InvalidOperationException("the new version doesn't start here", e); }
@@ -1149,6 +1323,7 @@ class Handover
     public string Undo()
     {
         if (next != null && !next.HasExited) try { next.Kill(); next.WaitForExit(5000); } catch { }
+        if (Moving) { Setup.MoveOut(); return null; }
         for (int i = 0; ; i++) // a file can stay busy for a moment after its program ends
             try { if (File.Exists(Updates.Previous)) { File.Delete(Updates.Exe); File.Move(Updates.Previous, Updates.Exe); } break; }
             catch { if (i == 20) break; Thread.Sleep(100); }
@@ -1158,11 +1333,11 @@ class Handover
     // ---- the new one
     public static Handover Read(string[] a)
     {
-        if (a.Length != 10 || a[0] != "after") return null;
+        if (a.Length < 10 || a[0] != "after") return null;
         try
         {
             Func<int, string> word = i => a[i] == "-" ? null : a[i]; Func<int, double> number = i => double.Parse(a[i], CultureInfo.InvariantCulture);
-            var h = new Handover { Began = new DateTime(long.Parse(a[2], CultureInfo.InvariantCulture), DateTimeKind.Utc), Pose = a[3], NextPose = number(4), TryPose = word(5), TryWeather = word(6), TryTime = word(7), Snow = number(8), Wet = number(9) };
+            var h = new Handover { Began = new DateTime(long.Parse(a[2], CultureInfo.InvariantCulture), DateTimeKind.Utc), Pose = a[3], NextPose = number(4), TryPose = word(5), TryWeather = word(6), TryTime = word(7), Snow = number(8), Wet = number(9), Original = a.Length > 10 ? a[10] : null }; // the first ten stay as they are: older versions send them
             if (Array.Find(Habits.Poses, p => p[0] == h.Pose) == null) h.Pose = "lie"; // one this version doesn't have
             if (h.TryPose != null && Array.Find(Habits.Poses, p => p[0] == h.TryPose) == null) h.TryPose = null;
             h.Open(a[1]); h.until = DateTime.UtcNow.AddMinutes(10); return h;
@@ -1179,9 +1354,7 @@ class CatWindow : Form
 {
     static readonly int[] Sizes = { 240, 360, 480, 640 }, Blocks = { 3, 5, 7, 9 };
     static readonly string[] Names = { "Small", "Medium", "Large", "Extra large" };
-    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "KonaWidget";
-
-    readonly string settingsPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.txt");
+    string settingsPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.txt");
     readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 30 };
     readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer { Interval = 700 };
     readonly Stopwatch clock = Stopwatch.StartNew(); double head; // head: how long he had been here when this version took over
@@ -1223,7 +1396,7 @@ class CatWindow : Form
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         tray.Icon = Icon; tray.Text = "KonaWidget"; tray.ContextMenuStrip = menu; tray.Visible = from == null;
         tick.Tick += delegate { Advance(); };
-        watch.Tick += delegate { CheckFullscreen(); if (from == null) Program.Claim(); AskWeather(); Play(); ChooseScene(); if (to == null && from == null) ChoosePose(); TakeOver(); KeepNew(); };
+        watch.Tick += delegate { CheckFullscreen(); if (from == null && Program.Claim() && original != null && (Setup.Tidy(original) || ++tidied > 20)) original = null; AskWeather(); Play(); ChooseScene(); if (to == null && from == null) ChoosePose(); TakeOver(); if (!quitting) KeepNew(); if (!quitting) TellNews(); };
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
     }
@@ -1422,7 +1595,7 @@ class CatWindow : Form
         screenName = s.DeviceName;
         var a = s.WorkingArea;
         int x = Math.Max(a.Left, Math.Min(a.Right - width, centreX - width / 2));
-        SetBounds(x, a.Bottom - height, width, height);
+        SetBounds(x, a.Bottom - height, width, height); if (bubble != null) bubble.Sit(Bounds, a);
     }
 
     void OnDisplayChanged(object o, EventArgs e) { BeginInvoke((Action)Place); }
@@ -1433,7 +1606,7 @@ class CatWindow : Form
     volatile string found; DateTime nextLook = DateTime.UtcNow.AddMinutes(1);
 
     // just started by the version before: once he is drawn, in the right weather, take his place
-    bool drawnRight, saidReady;
+    bool drawnRight, saidReady; string original; int tidied;
     void TakeOver()
     {
         if (from == null) return;
@@ -1446,7 +1619,7 @@ class CatWindow : Form
             from.SayReady(); saidReady = true; return;
         }
         if (!from.MayShow) return;
-        LoadSettings(); SetSize(size); var h = from; from = null; PassClicks(); CheckFullscreen(); Draw(); h.SayShown();
+        LoadSettings(); SetSize(size); var h = from; from = null; PassClicks(); CheckFullscreen(); Draw(); h.SayShown(); original = h.Original;
         tray.Visible = true; nextLook = DateTime.UtcNow.AddDays(1);
         if (Dates.Birthday == 0) BeginInvoke((Action)SetBirthday);
     }
@@ -1457,6 +1630,12 @@ class CatWindow : Form
         if (from != null) return;
         if (to != null)
         {
+            if (to.Moving)
+            {
+                if (to.Ready && Calm() && to.Finish()) { MovedIn(); Close(); }
+                else if (to.Failed || (to.Ready && Calm())) { to.Undo(); to = null; StayPut(); if (startAfter) try { Setup.Start(Updates.Exe, true); } catch { } ChooseScene(); SaveSettings(); }
+                return;
+            }
             if (to.Failed) { bool fine = to.GaveUp; string v = to.Undo(); to = null; if (fine) nextLook = DateTime.UtcNow.AddHours(1); else skip = v; SaveSettings(); }
             else if (to.Ready && Calm()) { if (to.Finish()) Close(); else { skip = to.Undo(); to = null; SaveSettings(); } }
             return;
@@ -1465,7 +1644,7 @@ class CatWindow : Form
         if (found != null)
         {
             if (!Calm()) return;
-            var h = new Handover { Began = DateTime.UtcNow.AddSeconds(-Now), Pose = pose, NextPose = nextPose, TryPose = tryPose, TryWeather = tryWeather, TryTime = tryTime, Snow = playSnow, Wet = playWet };
+            var h = Passing();
             string v = found; found = null;
             try { h.Start(v); to = h; }
             catch (InvalidOperationException) { skip = v; SaveSettings(); }
@@ -1473,7 +1652,7 @@ class CatWindow : Form
         }
         else if (autoUpdate && !looking && DateTime.UtcNow >= nextLook) Look(false);
     }
-    bool Calm() { return !hiddenForFullscreen && !pressed && !menu.Visible && !dialog && !askingBirthday && leaving == null && !dissolving && scene != null && !scene.Occupied && !scene.Turning && !Dates.StayUp(Dates.Clock()); }
+    bool Calm() { return (!hiddenForFullscreen || (to != null && to.Moving)) && !pressed && !menu.Visible && !dialog && !askingBirthday && leaving == null && !dissolving && scene != null && !scene.Occupied && !scene.Turning && !Dates.StayUp(Dates.Clock()); }
 
     void Look(bool asked) // asked: someone chose it from the menu, so tell them how it went
     {
@@ -1540,7 +1719,7 @@ class CatWindow : Form
             }
         }
         if (full == hiddenForFullscreen) return;
-        hiddenForFullscreen = full;
+        hiddenForFullscreen = full; if (bubble != null) bubble.Visible = !full;
         // hide / show without activating; when coming back, return to the top
         Native.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | (full ? 0x80u : 0x40u));
     }
@@ -1612,16 +1791,15 @@ class CatWindow : Form
         var startup = new ToolStripMenuItem("Start with Windows");
         startup.Click += delegate
         {
-            using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
-                if (StartsWithWindows()) k.DeleteValue(RunName, false);
-                else k.SetValue(RunName, "\"" + Application.ExecutablePath + "\"");
+            Setup.Start(Updates.Exe, !Setup.Starts(Updates.Exe));
         };
         menu.Items.Add(through);
         menu.Items.Add(startup);
         var updates = new ToolStripMenuItem("Updates");
+        var news = new ToolStripMenuItem("What's new", null, delegate { ShowNews(News.Latest()); });
         var itself = new ToolStripMenuItem("Update automatically", null, delegate { autoUpdate = !autoUpdate; if (!autoUpdate && found != null) { found = null; Updates.Clear(); } nextLook = DateTime.UtcNow; SaveSettings(); });
         var check = new ToolStripMenuItem("Check for updates now", null, delegate { Look(true); });
-        updates.DropDownItems.Add(new ToolStripMenuItem("Version " + Updates.Version) { Enabled = false }); updates.DropDownItems.Add(check); updates.DropDownItems.Add(itself);
+        updates.DropDownItems.Add(new ToolStripMenuItem("Version " + Updates.Version) { Enabled = false }); updates.DropDownItems.Add(news); updates.DropDownItems.Add(check); updates.DropDownItems.Add(itself);
         menu.Items.Add(updates);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Quit", null, delegate { Close(); }));
@@ -1640,7 +1818,7 @@ class CatWindow : Form
             birthday.Text = Dates.Birthday == 0 ? "Your birthday..." : "Your birthday: " + Dates.BirthdayText + "...";
             scenes.Text = "Scene: " + scene.Title;
             through.Checked = clickThrough;
-            startup.Checked = StartsWithWindows();
+            startup.Checked = Setup.Starts(Updates.Exe);
             itself.Checked = autoUpdate; check.Enabled = !looking && to == null && found == null;
         };
     }
@@ -1669,13 +1847,53 @@ class CatWindow : Form
         AskWeather(); ChooseScene(); SaveSettings();
     }
 
+    // into a folder of his own, the way one version hands over to the next: he is never off the screen
+    bool startAfter; string lived;
+    bool MoveIn()
+    {
+        try
+        {
+            Setup.MoveIn(); lived = settingsPath; settingsPath = Setup.Settings; SaveSettings(); if (!File.Exists(settingsPath)) throw new IOException();
+            var h = Passing(); h.Move(); to = h; return true;
+        }
+        catch { Setup.MoveOut(); StayPut(); return false; }
+    }
+    void StayPut() { if (lived != null) settingsPath = lived; lived = null; tray.ShowBalloonTip(6000, "KonaWidget", "He couldn't move into his own folder, so he'll stay in this one.", ToolTipIcon.None); }
+    void MovedIn()
+    {
+        try { Setup.AddLink(); } catch { }
+        if (startAfter) try { Setup.Start(Setup.Exe, true); } catch { }
+        if (loaded) try { File.Delete(lived); } catch { }
+    }
+    Handover Passing() { return new Handover { Began = DateTime.UtcNow.AddSeconds(-Now), Pose = pose, NextPose = nextPose, TryPose = tryPose, TryWeather = tryWeather, TryTime = tryTime, Snow = playSnow, Wet = playWet }; }
+
+    // what's new since the last version whose news was read
+    string seen = Updates.Version; Bubble bubble;
+    void TellNews()
+    {
+        if (seen == Updates.Version || bubble != null || from != null || to != null || askingBirthday || dialog || hiddenForFullscreen || clock.Elapsed.TotalSeconds < 4 || Dates.StayUp(Dates.Clock())) return;
+        var news = News.Since(seen); if (news.Count == 0) { seen = Updates.Version; SaveSettings(); return; }
+        ShowNews(news);
+    }
+    void ShowNews(List<string> news)
+    {
+        if (bubble != null || news.Count == 0) return;
+        bubble = new Bubble("What's new", news, block, Native.Dpi(Handle)); bubble.Sit(Bounds, Screen.FromHandle(Handle).WorkingArea);
+        bubble.FormClosed += delegate { bubble = null; if (!Disposing && !IsDisposed && !quitting) { seen = Updates.Version; SaveSettings(); } }; bubble.Show();
+    }
+    bool quitting;
+
     bool askingBirthday;
     void SetBirthday()
     {
         if (askingBirthday) return;
-        askingBirthday = true;
-        using (var box = new BirthdayBox(Icon, Dates.Birthday))
-            if (box.ShowDialog() == DialogResult.OK && box.Chosen != 0) { Dates.Birthday = box.Chosen; ChooseScene(); SaveSettings(); }
+        askingBirthday = true; bool isNew = Dates.Birthday == 0;
+        using (var box = new BirthdayBox(Icon, Dates.Birthday, isNew, isNew && Setup.Homeless))
+            if (box.ShowDialog() == DialogResult.OK && box.Chosen != 0)
+            {
+                Dates.Birthday = box.Chosen; if (isNew) startAfter = box.Startup;
+                if (!isNew || !box.OwnFolder || !MoveIn()) { if (isNew && startAfter) try { Setup.Start(Updates.Exe, true); } catch { } ChooseScene(); SaveSettings(); }
+            }
         askingBirthday = false;
     }
 
@@ -1690,12 +1908,6 @@ class CatWindow : Form
     {
         int ex = Native.GetWindowLong(Handle, -20);
         Native.SetWindowLong(Handle, -20, clickThrough ? ex | 0x20 : ex & ~0x20);
-    }
-
-    static bool StartsWithWindows()
-    {
-        using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
-            return k != null && string.Equals(k.GetValue(RunName) as string, "\"" + Application.ExecutablePath + "\"", StringComparison.OrdinalIgnoreCase);
     }
 
     void LoadSettings()
@@ -1715,14 +1927,17 @@ class CatWindow : Form
             int b; if (p.Length > 9 && int.TryParse(p[9], out b) && b / 100 >= 1 && b / 100 <= 12 && b % 100 >= 1 && b % 100 <= DateTime.DaysInMonth(2024, b / 100)) Dates.Birthday = b;
             if (p.Length > 10) autoUpdate = p[10].Trim() != "0";
             if (p.Length > 11) skip = p[11].Trim();
+            seen = p.Length > 12 ? p[12].Trim() : "1.0.0"; loaded = true;
         }
         catch { } // first run, or an unreadable file: keep the defaults
     }
 
+    bool loaded;
     void SaveSettings()
     {
+        if (Dates.Birthday == 0) return; // he hasn't been welcomed yet, and this may be someone's Downloads folder
         try { File.WriteAllText(settingsPath, size + "|" + centreX + "|" + (clickThrough ? "1" : "0") + "|" + screenName + "|" + (pinned ?? "auto")
-            + "|" + (weatherOn ? "1" : "0") + "|" + (city == null ? "||" : city.Lat.ToString("0.0", CultureInfo.InvariantCulture) + "|" + city.Lon.ToString("0.0", CultureInfo.InvariantCulture) + "|" + city.Name) + "|" + Dates.Birthday.ToString("0000", CultureInfo.InvariantCulture) + "|" + (autoUpdate ? "1" : "0") + "|" + skip); }
+            + "|" + (weatherOn ? "1" : "0") + "|" + (city == null ? "||" : city.Lat.ToString("0.0", CultureInfo.InvariantCulture) + "|" + city.Lon.ToString("0.0", CultureInfo.InvariantCulture) + "|" + city.Name) + "|" + Dates.Birthday.ToString("0000", CultureInfo.InvariantCulture) + "|" + (autoUpdate ? "1" : "0") + "|" + skip + "|" + seen); }
         catch { }
     }
 
@@ -1730,7 +1945,7 @@ class CatWindow : Form
     {
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         SystemEvents.UserPreferenceChanged -= OnPreferenceChanged;
-        tick.Stop(); watch.Stop();
+        tick.Stop(); watch.Stop(); quitting = true; if (bubble != null) bubble.Close();
         tray.Visible = false; tray.Dispose();
         FreeBitmap();
         base.OnFormClosed(e);
@@ -1739,6 +1954,20 @@ class CatWindow : Form
 
 static class Native
 {
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")] public class ShellLink { }
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+    public interface IShellLink
+    {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int max, IntPtr found, int flags); void GetIDList(out IntPtr list); void SetIDList(IntPtr list);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name, int max); void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir, int max); void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int max); void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+        void GetHotkey(out short key); void SetHotkey(short key); void GetShowCmd(out int show); void SetShowCmd(int show);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int max, out int icon); void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int icon);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, int reserved); void Resolve(IntPtr window, int flags); void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
+    }
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+    public static float Dpi(IntPtr h) { try { uint d = GetDpiForWindow(h); return d == 0 ? 96 : d; } catch (EntryPointNotFoundException) { return 96; } }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int x, y; }
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int l, t, r, b; }
     [StructLayout(LayoutKind.Sequential, Pack = 1)] public struct BLEND { public byte op, flags, alpha, format; }

@@ -13,9 +13,10 @@ He naps, stretches, watches your mouse and now and then climbs into a box. The s
 ## Get him
 
 1. Download **[KonaWidget.exe](https://github.com/ksaulnivr/KonaWidget/releases/latest/download/KonaWidget.exe)**.
-2. Make a folder for him, such as `KonaWidget` in your Documents, and move the file there. He keeps his settings next to himself.
-3. Open it. Windows may say "Windows protected your PC", because he isn't from a registered company. Choose **More info**, then **Run anyway**.
-4. He asks for your birthday, so he can celebrate it.
+2. Open it. Windows may say "Windows protected your PC", because he isn't from a registered company. Choose **More info**, then **Run anyway**.
+3. Tell him your birthday, so he can throw you a party on the day. In the same box he offers to move into a folder of his own and to start with Windows.
+
+After that he is in your Start menu.
 
 He is made for Windows 11 and needs nothing else installed.
 
@@ -27,7 +28,13 @@ He is made for Windows 11 and needs nothing else installed.
 
 ## Updates
 
-He looks here for a new version once a day and switches to it by himself. Every version is signed, and he won't take one that isn't. To turn this off, right-click him and look under **Updates**.
+He looks here for a new version once a day and switches to it by himself. Every version is signed, and he won't take one that isn't. When something has changed, he tells you in a speech bubble. To turn updates off, or to read the news again, right-click him and look under **Updates**.
+
+## Removing him
+
+1. Right-click him, untick **Start with Windows**, then choose **Quit**.
+2. Paste `%LOCALAPPDATA%\Programs` into the address bar of File Explorer and delete the `KonaWidget` folder. If you kept him in a folder of your choice, delete that instead.
+3. In the Start menu, right-click KonaWidget, choose **Open file location** and delete the shortcut.
 
 ## Privacy
 
