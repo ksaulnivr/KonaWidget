@@ -1,6 +1,7 @@
 # Makes a release of the version named in KonaWidget.cs, signs it, and with -Publish puts it on GitHub, where every copy of him finds it within a day.
-param([Parameter(Mandatory)][string]$Notes, [string]$Key = "$PSScriptRoot\..\Update key - keep private.xml", [string]$Out = "$env:TEMP\KonaWidget release", [switch]$Publish)
+param([Parameter(Mandatory)][string]$Notes, [string]$Key, [string]$Out = "$env:TEMP\KonaWidget release", [switch]$Publish)
 $ErrorActionPreference = 'Stop'
+if (-not $Key) { $Key = Join-Path (Split-Path $PSScriptRoot) 'Update key - keep private.xml' } # kept outside this folder, so it can't be uploaded
 $code = [IO.File]::ReadAllText("$PSScriptRoot\KonaWidget.cs")
 $version = [regex]::Match($code, 'const string Version = "(\d+\.\d+\.\d+)"').Groups[1].Value
 $public = [regex]::Match($code, 'const string Key = "([^"]+)"').Groups[1].Value
