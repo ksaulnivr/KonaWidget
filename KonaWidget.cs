@@ -726,8 +726,8 @@ class Scene
         if (p != null) Drop(p.Pixels, to, i, kind == "fireflies", 1);
     }
 
-    public bool Busy { get { return things.Count > 0 || doing != null || (newyear && preview >= 0); } }
-    public bool Occupied { get { return doing != null; } }
+    public bool Busy { get { return things.Count > 0 || doing != null || held != null || (newyear && preview >= 0); } }
+    public bool Occupied { get { return doing != null || held != null; } }
     public bool Changed; // he has just finished moving over: time to blend into the new pose
     public string Pose { get; private set; }
 
@@ -771,6 +771,7 @@ class Scene
     {
         nextOwn = from.nextOwn; next.Clear(); foreach (var w in from.next) next.Enqueue(w); way = from.way; var d = from.doing;
         doing = d == null ? null : d.Layer == Moving ? Moves(d.Began) : new Player(him, d.Id, d.Began, d.Layer);
+        if (from.held != null) { held = new Player(him, him.Count.Length - 2, from.held.Began); held.ShowAt(from.held.Frame); }
         MoveTo(now);
     }
 
@@ -781,6 +782,23 @@ class Scene
         Lie(pose); nextOwn = 0;
         doing = next.Count > 0 ? Move(now) : null;
         MoveTo(now);
+    }
+
+    // being moved along the taskbar: he holds on, ears back, leaning as he is pulled (-2 to 2), and shakes himself once he is put down.
+    // The last two clips of every pose are for this: see held and shake in cat.py.
+    Player held;
+    public bool Hold(bool on, int lean, double now)
+    {
+        bool was = held != null; int f = (int)(now * ClipFile.Fps + 1e-6);
+        if (doing != null && doing.Layer == Moving) { held = null; return was; } // first things first
+        if (on)
+        {
+            if (!was) { held = new Player(him, him.Count.Length - 2, now); doing = null; }
+            int age = Age(held, f); return held.ShowAt(age == 0 ? 0 : 3 + lean + age / 4 % 2 * 5) | !was;
+        }
+        if (!was) return false;
+        if (Age(held, f) > 1) { doing = new Player(him, him.Count.Length - 1, now); doing.ShowAt(0); }
+        held = null; return true;
     }
 
     // his eyes on the mouse: where it is, in blocks. Only the pupils move, so his brow stays down where it belongs.
@@ -803,7 +821,7 @@ class Scene
     void Gaze(byte[] to)
     {
         var loop = awakeLoop ?? himLoop; int at = loop.Frame * 4 + (awakeLoop != null ? 320 : 0);
-        if (doing != null || !watching || (gazeX == 0 && gazeY == 0) || eyes[at] == 255) return;
+        if (doing != null || held != null || !watching || (gazeX == 0 && gazeY == 0) || eyes[at] == 255) return;
         for (int k = 0; k < 4; k += 2)
             for (int j = 0; j < 3; j++)
                 for (int i = 0; i < 3; i++)
@@ -856,8 +874,8 @@ class Scene
             if (now >= nextGust) { nextGust = now + 4 + chance.NextDouble() * 6; Start(room, windy[chance.Next(windy.Count)] - 10, 0, now); }
         }
         if (nextOwn == 0) nextOwn = now + 25 + chance.NextDouble() * 60; // a wash, a yawn, a wriggle
-        if (now >= nextOwn) { nextOwn = now + 45 + chance.NextDouble() * 100; if (doing == null && !watching) doing = new Player(him, Own, now); }
-        if (now >= thunderAt) { thunderAt = double.MaxValue; if (doing == null || (doing.Id == Own && doing.Layer != Moving)) doing = new Player(him, Thunder, now); }
+        if (now >= nextOwn) { nextOwn = now + 45 + chance.NextDouble() * 100; if (doing == null && held == null && !watching) doing = new Player(him, Own, now); }
+        if (now >= thunderAt) { thunderAt = double.MaxValue; if (held != null) { } else if (doing == null || (doing.Id == Own && doing.Layer != Moving)) doing = new Player(him, Thunder, now); }
     }
 
     // which reaction belongs to this block (0 none, 1-8 his own, 11 and up things in the room, 40 and up the weather). Near misses count.
@@ -919,7 +937,7 @@ class Scene
         foreach (var p in things) if (p.Layer == 0) Lay(p.Pixels, to);
         if (everyday) Weather(to);
         if (newyear) Tell(to);
-        var cat = (doing ?? (watching && awakeLoop != null ? awakeLoop : himLoop)).Pixels;
+        var cat = (held ?? doing ?? (watching && awakeLoop != null ? awakeLoop : himLoop)).Pixels;
         for (int i = 0; i < to.Length; i += 4) if (cat[i + 3] != 0) Buffer.BlockCopy(cat, i, to, i, 4);
         Gaze(to);
     }
@@ -1092,7 +1110,7 @@ class Scene
 // New versions come from the project's page on GitHub. Each is signed with a key that only its author has, and he takes nothing else.
 static class Updates
 {
-    public const string Version = "1.2.0";
+    public const string Version = "1.3.0";
     const string Home = "https://github.com/ksaulnivr/KonaWidget/releases/";
     const string Key = "<RSAKeyValue><Modulus>mbOEQ66PSKhVsx9btjt81wPIowcjfvA3JpwbX5eImj4H7b/VCi9lSQAvpU2REX5UTXFe8XjqfkCOgcz2jWwRFZb4g6CG6qa1bnDQfiNaKhwE5MxoYc4WxEUKR3AjlLTIocCNajR/SnPTVvuT4/828LA0GgI+bJIA2wt6/32n4G7MG4P9dq9W1eouirpAiilKP3gKkKQupN5DoIVAn/PyaoaC1ifrTB4L5WSe2JEsRjdPbD60XvuZ7UMFI0iwSxtUBRSe4XPzJklUzJeZLVO0kj8DncssVMwYWV7f3E5qcgKVtteXPE7xL6+ZMSbGGvd0ku70rt/ouKCRbQ77Ihbs7Ztj4XFTBhsWYsRgMZeGdTD/xFhmN5FeWM7CkKyPNZudWlV7jkGHZALnMKcG/mfvcuM61wuO92nF1QPF6+a1EjuK1owi2rk8wQtCLNgMKzeIdgSjsxidzlxJdTO7w/4BZsFlJjU6wWveQKPqeuejugRGifjYjlVF+g5gwApTNJ+5</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
     public static readonly string Exe = Application.ExecutablePath, Fresh = Exe + ".new",
@@ -1531,7 +1549,7 @@ class CatWindow : Form
     {
         if (scene == null || hiddenForFullscreen) return;
         bool sliding = Slide(Now); if (sunk >= 1) { if (sliding) Draw(); return; } // all there is to see is his ears
-        double now = moment = Now; bool changed = scene.MoveTo(now) | WatchMouse(now) | sliding;
+        double now = moment = Now; bool changed = scene.MoveTo(now) | WatchMouse(now) | sliding | Ride(now);
         if (scene.Changed && (scene.Pose != "curl" || leaving != null)) scene.Changed = false; // he is just where the move left him
         if (scene.Changed) { scene.Changed = false; Buffer.BlockCopy(picture, 0, last, 0, last.Length); changedAt = now; blendFor = .4; dissolving = true; } // his first z's
         if (changed | dissolving) Draw();
@@ -1741,6 +1759,21 @@ class CatWindow : Form
         });
     }
 
+    // how far he leans while he is being moved: a spring, so he lags behind when he is pulled along and tips the other way when it stops
+    double lean, leaning, pulled, rode; int leftWas, leans;
+    bool Ride(double now)
+    {
+        double dt = Math.Min(.1, now - rode); rode = now;
+        if (!dragging) { lean = leaning = pulled = 0; leans = 0; leftWas = Left; return scene.Hold(false, 0, now); }
+        if (dt > 0)
+        {
+            pulled += ((Left - leftWas) / (double)block / dt - pulled) * Math.Min(1, dt / .05); leftWas = Left; // blocks a second
+            leaning += (170 * (Math.Max(-2, Math.Min(2, -pulled / 40)) - lean) - 5 * leaning) * dt; lean += leaning * dt;
+            if (Math.Abs(lean - leans) > .6) leans = Math.Max(-2, Math.Min(2, (int)Math.Round(lean)));
+        }
+        return scene.Hold(true, leans, now);
+    }
+
     // a click plays the reaction of whatever is under the pointer; press and move to drag him along the taskbar
     protected override void OnMouseDown(MouseEventArgs e)
     {
@@ -1755,6 +1788,11 @@ class CatWindow : Form
         centreX = c.X - dragOffset;
         PlaceOn(Screen.FromPoint(c));
         Draw();
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e) // something else took the mouse away: he is put down where he is
+    {
+        base.OnMouseCaptureChanged(e); if (!pressed || Capture) return;
+        pressed = false; if (dragging) { dragging = false; centreX = Left + width / 2; SaveSettings(); }
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {

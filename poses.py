@@ -97,6 +97,11 @@ def react_in(pose, name, i):
         if pose == 'box': k = [0, 1, 4, 9, 15, 20, 23, 24, 24, 24, 23, 20, 18, 17, 17, 17, 17, 17, 19, 22, 24, 24, 24, 19, 12, 5, 0, -2, -2, -1, 0, 0, 0, 0]; return dict(**{'in': k[i]}, eyes=3 if 22 < i < 31 else 0, flap=1 if 4 < i < 23 else 0)      # hides, peeks, pops back out
         y = ([0, 0, 1, 2, 3, 3, 3, 3, 3, 3, 2, 1] + [0] * 12)[i]; return dict(yawn=y, eyes=2 if 1 < i < 15 or pose == 'curl' else 1, hy=-2 if 3 < i < 9 else -1 if 1 < i < 12 else 0, earL=1 if y > 1 else 0, earR=1 if y > 1 else 0)     # yawns
     if pose == 'box' and name in ('back', 'tail'): return react_in(pose, 'own', min(i, OWN['box'] - 1)) if name == 'back' else dict(eyes=0, flap=(i // 2) % 2, hx=(i // 2) % 2)
+    if name in ('held', 'shake'):
+        d = (held if name == 'held' else shake)(i)
+        if pose == 'curl' and (name == 'held' or i in (0, 13, 14)): d['eyes'] = 1 if name == 'held' or i < 14 else 2      # woken up, and not impressed
+        if pose == 'box' and name == 'shake': d['flap'] = (i // 2) % 2 if 1 < i < 11 else 0
+        return d
     d = react(name, i)
     if pose == 'curl':                                    # hard to wake
         if name in ('pet', 'back'): d['eyes'] = 2
@@ -153,7 +158,7 @@ PARTS = dict(                                             # which part of him a 
     box=((14, 30, 9, 9, 'tail'), (63, 30, 9, 9, 'tail'), (28, 17, 32, 15, 'pet'), (29, 11, 10, 8, 'ears'), (47, 11, 10, 8, 'ears'), (39, 27, 11, 5, 'nose'), (32, 32, 24, 7, 'paws')))
 POSES = ('lie', 'loaf', 'sit', 'curl', 'box')
 
-def length(pose, name): return OWN[pose] if name == 'own' or (pose == 'box' and name == 'back') else LEN[name]
+def length(pose, name): return HELD if name == 'held' else SHAKE if name == 'shake' else OWN[pose] if name == 'own' or (pose == 'box' and name == 'back') else LEN[name]
 
 def awake(f): return {24: 1, 25: 1, 26: 2, 27: 2, 28: 2, 29: 2, 30: 2, 31: 1, 32: 1, 60: 2, 61: 1}.get(f, 0)
 

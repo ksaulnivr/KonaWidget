@@ -81,6 +81,7 @@ def do_cat(job):
     clips = [clip([bgra(poses.drawn(pose, START + i, poses.react_in(pose, n, i), hat)[0]) for i in range(poses.length(pose, n))]) for n in poses.CLIPS]
     if pose == 'loaf':                                    # he dozes off in this loop; this one stays awake while the mouse is about
         look.append([poses.drawn(pose, f, dict(eyes=poses.awake(f)), hat) for f in range(N)]); clips.append(clip([bgra(g) for g, e in look[1]]))
+    clips += [clip([bgra(poses.drawn(pose, START, poses.react_in(pose, n, i), hat)[0]) for i in range(poses.length(pose, n))]) for n in ('held', 'shake')]      # always the last two
     save(path + '.set', [clip([bgra(g) for g, e in loop])] + clips)
     open(path + '.eyes', 'wb').write(b''.join(bytes(e or (255,) * 4) for l in look for g, e in l))
     open(path + '.map', 'wb').write(poses.parts(pose, hat).tobytes())

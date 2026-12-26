@@ -6,18 +6,22 @@ FUR, SHADE, LIGHT, DEEP, SOFT = c('535a68'), c('404652'), c('6e7686'), c('2a2d36
 EYE, PUPIL, EAR, NOSE = c('efdf78'), c('14151a'), c('3a3338'), c('1c1d22')
 NONE, TONGUE, PAD = (0, 0, 0, 0), c('d9808a'), c('a58792')
 
-def head(v, hx, hy, e=0, tl=0, tw=0, yawn=0):     # e, his eyes: 0 open, 1 half, 2 shut, 3 wide, 4 wide and looking down; tl, tw: ears turned out
+EARS = ['.ff....', '.fff...', 'ffeff..', 'feeeff.', 'feeefff']
+BACK = {2: (['.ff....', 'ffff...', 'feeff..', 'feeefff'], 0, -4), 3: (['..lff', '.lfff', 'ffeef', '.fffe', '...ff'], -2, 0)}      # drawing, and where it goes from the corner of his head
+
+def head(v, hx, hy, e=0, tl=0, tw=0, yawn=0):     # e, his eyes: 0 open, 1 half, 2 shut, 3 wide, 4 wide and looking down, 5 and 6 open and looking left and right; tl, tw: ears turned out, 2 going back, 3 laid back
     def r(x, y, w, h, col): v.r(x - 2, y - 2, w, h, col)
     def rows(x, y, art, pal): v.rows(x - 2, y - 2, art, pal)
     r(hx + 3, hy, 16, 1, FUR); r(hx + 2, hy + 1, 18, 11, FUR); r(hx + 1, hy + 6, 20, 5, FUR); r(hx + 3, hy + 12, 16, 1, FUR); r(hx + 6, hy + 13, 10, 1, FUR)    # broad cheeks, tapering to his chin
     r(hx + 7, hy, 8, 1, LIGHT)
-    ear = ['.ff....', '.fff...', 'ffeff..', 'feeeff.', 'feeefff']
-    rows(hx + 2 - tl, hy - 5 + tl, ear, {'f': FUR, 'e': EAR}); rows(hx + 13 + tw, hy - 5 + tw, [l[::-1] for l in ear], {'f': FUR, 'e': EAR})
+    for t, right in ((tl, False), (tw, True)):
+        ear, x, y = BACK[t] if t > 1 else (EARS, 2 - t, t - 5)
+        rows(hx + (22 - x - len(ear[0]) if right else x), hy + y, [l[::-1] for l in ear] if right else ear, {'f': FUR, 'e': EAR, 'l': LIGHT})
     v.eyes = (int(hx) + 3, int(hy) + 3, int(hx) + 12, int(hy) + 3) if e == 0 else None      # where they are, so the widget can turn them towards the mouse
     for x, lid in ((hx + 5, hx + 4), (hx + 14, hx + 14)):   # slim eyes under a relaxed lid that runs past the outer corner
         if e == 2: r(lid, hy + 7, 4, 1, PUPIL); continue
-        if e >= 3: r(lid, hy + 4, 4, 4, EYE); r(lid + 1, hy + (4 if e == 3 else 6), 2, 3 if e == 3 else 2, PUPIL); r(lid, hy + 3, 4, 1, DEEP); continue
-        r(x, hy + 5, 3, 3, EYE); r(x + 1, hy + 5, 1, 2, PUPIL); r(lid, hy + 4, 4, 1, DEEP)
+        if e in (3, 4): r(lid, hy + 4, 4, 4, EYE); r(lid + 1, hy + (4 if e == 3 else 6), 2, 3 if e == 3 else 2, PUPIL); r(lid, hy + 3, 4, 1, DEEP); continue
+        r(x, hy + 5, 3, 3, EYE); r(x + {5: 0, 6: 2}.get(e, 1), hy + 5, 1, 2, PUPIL); r(lid, hy + 4, 4, 1, DEEP)
         if e == 1: r(lid, hy + 4, 4, 1, FUR); r(lid, hy + 5, 4, 1, DEEP); r(x + 1, hy + 6, 1, 1, PUPIL)
     r(hx + 7, hy + 9, 8, 4, LIGHT); r(hx + 9, hy + 9, 4, 1, NOSE); r(hx + 10, hy + 10, 2, 1, NOSE)
     if yawn:                                              # 1 to 4 blocks of open mouth
@@ -171,6 +175,7 @@ def wear(r, rows, hat, hx, hy):                  # hx, hy: the corner of his hea
 
 # ---------------------------------------------------------------- his click reactions: settings for each drawing (8 a second)
 START, LEN = 65, dict(pet=24, nose=14, ears=12, back=28, tail=20, paws=26, look=20, thunder=10)
+HELD, SHAKE = 11, 15                                   # drawings while he is being moved (how they go: see held), and of the shake he gives himself after
 
 def react(name, i):
     n = LEN[name]; end = i >= n - 2; first = i < 1
@@ -190,6 +195,16 @@ def react(name, i):
         return dict(eyes=1 if i < 2 or end else 2, pawL=up if k < 6 else 0, pawR=up if k >= 6 else 0, hy=1 if up > 1 else 0, hearts=[(30, 26 - (i - 6))] if 6 <= i < 18 else [])
     if name == 'thunder': return dict(earL=[0, 0, 1, 1, 0, 1, 1, 1, 0, 0][i], earR=[0, 0, 1, 1, 1, 0, 1, 1, 0, 0][i], eyes=3 if 1 < i < 8 else 0, hy=[0, 0, -1, 0, 1, 1, 1, 0, 0, 0][i])     # what was that?
     return dict(eyes=4 if 1 < i < 16 else 0)          # look: down at what he is lying on
+
+def held(i):                                              # 0 his ears go back; then 1 to 5, leaning left to right, and 6 to 10 the same with his tail the other way
+    if i == 0: return dict(earL=2, earR=2, eyes=0, hy=0, tail=1)
+    lean = (i - 1) % 5 - 2
+    return dict(earL=3, earR=3, eyes=5 if lean > 0 else 6 if lean < 0 else 0, hx=lean, hy=1, tail=.6 if i < 6 else 2)
+
+def shake(i):                                             # put down again: a quick shake from the ears down, and he is himself again
+    if i < 2 or i > 11: return dict(earL=(3, 2)[i] if i < 2 else 0, earR=(3, 2)[i] if i < 2 else 0, eyes=(1, 2)[i] if i < 2 else (2, 1, 0)[i - 12], hy=1 if i < 2 else 0, tail=1)
+    s = 1 if i % 2 else -1; far = (1, 2, 2, 2, 2, 2, 2, 1, 1, 0)[i - 2]
+    return dict(eyes=2, hx=s * far, hy=1 if i < 9 else 0, earL=(2 if s > 0 else 0) if far else 0, earR=(2 if s < 0 else 0) if far else 0, tail=1 + far * (.8 if i % 4 < 2 else .3))
 
 def cat(f, a={}, hat=None, cold=False):
     v = Canvas(); draw_cat(v, f % N, a, hat, cold); return v.g
