@@ -1092,7 +1092,7 @@ class Scene
 // New versions come from the project's page on GitHub. Each is signed with a key that only its author has, and he takes nothing else.
 static class Updates
 {
-    public const string Version = "1.1.0";
+    public const string Version = "1.2.0";
     const string Home = "https://github.com/ksaulnivr/KonaWidget/releases/";
     const string Key = "<RSAKeyValue><Modulus>mbOEQ66PSKhVsx9btjt81wPIowcjfvA3JpwbX5eImj4H7b/VCi9lSQAvpU2REX5UTXFe8XjqfkCOgcz2jWwRFZb4g6CG6qa1bnDQfiNaKhwE5MxoYc4WxEUKR3AjlLTIocCNajR/SnPTVvuT4/828LA0GgI+bJIA2wt6/32n4G7MG4P9dq9W1eouirpAiilKP3gKkKQupN5DoIVAn/PyaoaC1ifrTB4L5WSe2JEsRjdPbD60XvuZ7UMFI0iwSxtUBRSe4XPzJklUzJeZLVO0kj8DncssVMwYWV7f3E5qcgKVtteXPE7xL6+ZMSbGGvd0ku70rt/ouKCRbQ77Ihbs7Ztj4XFTBhsWYsRgMZeGdTD/xFhmN5FeWM7CkKyPNZudWlV7jkGHZALnMKcG/mfvcuM61wuO92nF1QPF6+a1EjuK1owi2rk8wQtCLNgMKzeIdgSjsxidzlxJdTO7w/4BZsFlJjU6wWveQKPqeuejugRGifjYjlVF+g5gwApTNJ+5</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
     public static readonly string Exe = Application.ExecutablePath, Fresh = Exe + ".new",
@@ -1288,6 +1288,7 @@ class Handover
 {
     EventWaitHandle ready, go, shown; Process next; DateTime until; string version;
     public bool Moving; public string Original; // he is moving into his own folder; the file he was opened from
+    public int Ears = -1; // where they are, if he is down behind the taskbar
     public string Pose, TryPose, TryWeather, TryTime; public DateTime Began; public double NextPose, Snow, Wet;
 
     void Open(string name) { ready = Event(name + "-ready"); go = Event(name + "-go"); shown = Event(name + "-shown"); }
@@ -1310,7 +1311,7 @@ class Handover
     {
         try
         {
-            next = Process.Start(new ProcessStartInfo(exe, string.Join(" ", "after", name, Began.Ticks.ToString(CultureInfo.InvariantCulture), Pose, Word(NextPose), Word(TryPose), Word(TryWeather), Word(TryTime), Word(Snow), Word(Wet)) + (Moving ? " \"" + Updates.Exe + "\"" : ""))
+            next = Process.Start(new ProcessStartInfo(exe, string.Join(" ", "after", name, Began.Ticks.ToString(CultureInfo.InvariantCulture), Pose, Word(NextPose), Word(TryPose), Word(TryWeather), Word(TryTime), Word(Snow), Word(Wet)) + " " + (Moving ? "\"" + Updates.Exe + "\"" : "-") + " " + Ears.ToString(CultureInfo.InvariantCulture))
                 { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) });
             until = DateTime.UtcNow.AddSeconds(45);
         }
@@ -1337,7 +1338,7 @@ class Handover
         try
         {
             Func<int, string> word = i => a[i] == "-" ? null : a[i]; Func<int, double> number = i => double.Parse(a[i], CultureInfo.InvariantCulture);
-            var h = new Handover { Began = new DateTime(long.Parse(a[2], CultureInfo.InvariantCulture), DateTimeKind.Utc), Pose = a[3], NextPose = number(4), TryPose = word(5), TryWeather = word(6), TryTime = word(7), Snow = number(8), Wet = number(9), Original = a.Length > 10 ? a[10] : null }; // the first ten stay as they are: older versions send them
+            var h = new Handover { Began = new DateTime(long.Parse(a[2], CultureInfo.InvariantCulture), DateTimeKind.Utc), Pose = a[3], NextPose = number(4), TryPose = word(5), TryWeather = word(6), TryTime = word(7), Snow = number(8), Wet = number(9), Original = a.Length > 10 ? word(10) : null, Ears = a.Length > 11 ? (int)number(11) : -1 }; // the first ten stay as they are: older versions send them
             if (Array.Find(Habits.Poses, p => p[0] == h.Pose) == null) h.Pose = "lie"; // one this version doesn't have
             if (h.TryPose != null && Array.Find(Habits.Poses, p => p[0] == h.TryPose) == null) h.TryPose = null;
             h.Open(a[1]); h.until = DateTime.UtcNow.AddMinutes(10); return h;
@@ -1385,6 +1386,7 @@ class CatWindow : Form
         {
             head = Math.Max(0, (DateTime.UtcNow - from.Began).TotalSeconds) - clock.Elapsed.TotalSeconds;
             pose = from.Pose; nextPose = from.NextPose; tryPose = from.TryPose; tryWeather = from.TryWeather; tryTime = from.TryTime; playSnow = from.Snow; playWet = from.Wet; playedAt = Now;
+            if (from.Ears >= 0 && from.Ears <= ClipFile.W - 19) { down = true; sunk = 1; earsAt = from.Ears; }
         }
         Updates.Clear();
         Text = "KonaWidget";
@@ -1441,7 +1443,7 @@ class CatWindow : Form
     void ChooseScene(bool quick = false)
     {
         bool trying = tryWeather != null || tryTime != null; // holidays keep their own weather, so to try some out he goes to an everyday spot
-        var today = Dates.Clock().Date; string want = pinned != null && (!trying || Scene.Everyday(pinned)) ? pinned : trying ? Dates.SpotFor(today) : Dates.SceneFor(today);
+        var today = Dates.Clock().Date; if (quick) Rise(); string want = pinned != null && (!trying || Scene.Everyday(pinned)) ? pinned : trying ? Dates.SpotFor(today) : Dates.SceneFor(today);
         var mood = MoodNow(); double now = Now; hurry |= quick;
         if (scene != null && scene.Key == want && (scene.Stage == Dates.Stage(want, today) || !Scene.Everyday(want)))
         {
@@ -1460,7 +1462,7 @@ class CatWindow : Form
 
     void ChoosePose()
     {
-        if (scene == null || hiddenForFullscreen || pressed || scene.Occupied) return;
+        if (scene == null || hiddenForFullscreen || pressed || sunk > 0 || scene.Occupied) return;
         double now = Now;
         if (tryPose == null && (now >= nextPose || !Habits.Suits(pose, Freezing(scene.Key, scene.Mood)))) NextPose(scene.Key, scene.Mood);
         if (tryPose == null && scene.Key == "newyear" && Dates.StayUp(Dates.Clock())) { pose = "lie"; nextPose = now + 600; } // not to be slept through
@@ -1528,10 +1530,74 @@ class CatWindow : Form
     void Advance()
     {
         if (scene == null || hiddenForFullscreen) return;
-        double now = moment = Now; bool changed = scene.MoveTo(now) | WatchMouse(now);
+        bool sliding = Slide(Now); if (sunk >= 1) { if (sliding) Draw(); return; } // all there is to see is his ears
+        double now = moment = Now; bool changed = scene.MoveTo(now) | WatchMouse(now) | sliding;
         if (scene.Changed && (scene.Pose != "curl" || leaving != null)) scene.Changed = false; // he is just where the move left him
         if (scene.Changed) { scene.Changed = false; Buffer.BlockCopy(picture, 0, last, 0, last.Length); changedAt = now; blendFor = .4; dissolving = true; } // his first z's
         if (changed | dissolving) Draw();
+    }
+
+    // ---------------------------------------------------------------- out of the way
+    // The arrow in the corner, there while the mouse is over him, sends him down behind the taskbar until only his ears show. A click on those brings him back. Their edges are silver, to show against a dark window.
+    static readonly string[] Ears = { ".ss............ss.", ".aas..........saa.", "sabas........sabas", "abbbas......sabbba", "abbbaas....saabbba", ".aaaaccccccccaaaa.", "aaaaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaaaa" };
+    static readonly string[] Button = { ".eeeeeee.", "epppppppe", "epppppppe", "ep#####pe", "epp###ppe", "eppp#pppe", "epppppppe", "essssssse", ".eeeeeee." };
+    const int ButtonX = 61, ButtonY = 3, Peek = 6; const double Slid = .7; // Slid: the part of the way he is out of sight, before his ears come up
+    bool down; double sunk, arrow, ticked, overSince = -1, twitchAt; int earsAt, lift, twitch; bool onButton; // sunk: 0 here, 1 down
+    readonly int[] shown = new int[ClipFile.W * ClipFile.H];
+
+    void Duck()
+    {
+        if (down || scene == null) return;
+        if (sunk == 0) switch (scene.Pose) { case "sit": earsAt = 36; break; case "curl": earsAt = 17; break; case "box": earsAt = 34; break; default: earsAt = 38; break; } // where his head is
+        down = true; PassClicks(); if (bubble != null) bubble.Visible = false;
+    }
+    void Rise() { if (!down) return; down = false; PassClicks(); }
+
+    static double Toward(double at, double goal, double by) { return at < goal ? Math.Min(goal, at + by) : Math.Max(goal, at - by); }
+    // true if there is something new to draw
+    bool Slide(double now)
+    {
+        double dt = Math.Min(.1, now - ticked), was = sunk, wasArrow = arrow; int wasLift = lift, wasTwitch = twitch; bool wasOn = onButton; ticked = now;
+        sunk = Toward(sunk, down ? 1 : 0, dt / .75);
+        if (was > 0 && sunk == 0 && bubble != null && !hiddenForFullscreen) bubble.Visible = true;
+        var c = Cursor.Position; int x = (c.X - Left) / block, y = (c.Y - Top) / block; bool inside = Bounds.Contains(c) && from == null && !menu.Visible && !dragging;
+        bool here = inside && sunk == 0 && !clickThrough && (OnButton(x, y) || (picture[(y * ClipFile.W + x) * 4 + 3] != 0));
+        if (!here) overSince = -1; else if (overSince < 0) overSince = now;
+        onButton = here && OnButton(x, y);
+        arrow = Toward(arrow, sunk == 0 && here && now - overSince > .2 && (onButton || now - mouseMoved < 3) ? 1 : 0, dt / .15);
+        bool overEars = inside && sunk >= 1 && x >= earsAt - 1 && x <= earsAt + Ears[0].Length && y >= ClipFile.H - Peek - 2;
+        lift = (int)Toward(lift, overEars ? 2 : 0, 1);
+        if (sunk >= 1) { if (now > twitchAt + .2) { twitch = 0; if (now > twitchAt + 6 + chance.NextDouble() * 400) { twitch = chance.Next(2) + 1; twitchAt = now; } } } else { twitch = 0; twitchAt = now; }
+        var hand = onButton && arrow > 0 || overEars ? Cursors.Hand : Cursors.Default; if (Cursor != hand) Cursor = hand;
+        return was != sunk || wasArrow != arrow || wasLift != lift || wasTwitch != twitch || wasOn != onButton;
+    }
+    static bool OnButton(int x, int y) { return x >= ButtonX && x < ButtonX + 9 && y >= ButtonY && y < ButtonY + 9; }
+
+    // the picture as it is to be seen: him, or on his way down, or his ears; with the arrow over it
+    void Compose()
+    {
+        int W = ClipFile.W, H = ClipFile.H; Buffer.BlockCopy(picture, 0, shown, 0, picture.Length);
+        if (sunk > 0)
+        {
+            double q = Math.Min(1, sunk / Slid); int by = (int)Math.Round(H * q * q);
+            for (int i = shown.Length - 1; i >= 0; i--) shown[i] = i >= by * W ? shown[i - by * W] : 0;
+            int tall = sunk <= Slid ? 0 : (int)Math.Round(Peek * (sunk - Slid) / (1 - Slid)) + lift;
+            for (int y = 0; y < tall; y++) for (int x = -1; x <= Ears[0].Length; x++)
+                {
+                    int at = (H - tall + y) * W + earsAt + x, col = x + (y < 2 && (twitch == 1 && x < 6 || twitch == 2 && x > 11) ? (twitch == 1 ? 1 : -1) : 0); char c = col < 0 || col >= Ears[0].Length ? '.' : Ears[y][col];
+                    shown[at] = c == 'a' ? unchecked((int)0xff535a68) : c == 'b' ? unchecked((int)0xff3a3338) : c == 'c' ? unchecked((int)0xff6e7686) : c == 's' ? unchecked((int)0xff929bad) : 0x01000000; // the gap between can be clicked too
+                }
+        }
+        if (arrow > 0)
+        {
+            int cut = arrow >= 1 ? 0 : arrow > .5 ? 2 : 3;
+            for (int y = cut; y < 9 - cut; y++) for (int x = cut; x < 9 - cut; x++)
+                {
+                    char c = cut == 0 ? Button[y][x] : x == cut || y == cut || x == 8 - cut || y == 8 - cut ? 'e' : 'p'; if (c == '.') continue;
+                    if (onButton && cut == 0) c = c == '#' ? 'p' : c == 'p' || c == 's' ? '#' : c;
+                    shown[(ButtonY + y) * W + ButtonX + x] = unchecked((int)(c == 'e' ? 0xff333642 : c == 'p' ? 0xfffff6e0 : c == 's' ? 0xffecdcb8 : 0xffc96f4a));
+                }
+        }
     }
 
     bool dissolving; double blendFor = 1.2, moment; // moment: when the picture is of; both places must show the same one
@@ -1544,12 +1610,13 @@ class CatWindow : Form
         if (dissolving)
             for (int i = 0; i < ClipFile.W * ClipFile.H; i++)
                 if ((uint)(i * 2654435761u) / 4294967296.0 > p) Buffer.BlockCopy(last, i * 4, picture, i * 4, 4);
+        Compose();
         for (int y = 0; y < ClipFile.H; y++)
         {
             int row = y * block * width;
             for (int x = 0; x < ClipFile.W; x++)
             {
-                int colour = BitConverter.ToInt32(picture, (y * ClipFile.W + x) * 4);
+                int colour = shown[y * ClipFile.W + x];
                 for (int k = 0; k < block; k++) screenPixels[row + x * block + k] = colour;
             }
             for (int k = 1; k < block; k++) Buffer.BlockCopy(screenPixels, row * 4, screenPixels, (row + k * width) * 4, width * 4);
@@ -1652,7 +1719,11 @@ class CatWindow : Form
         }
         else if (autoUpdate && !looking && DateTime.UtcNow >= nextLook) Look(false);
     }
-    bool Calm() { return (!hiddenForFullscreen || (to != null && to.Moving)) && !pressed && !menu.Visible && !dialog && !askingBirthday && leaving == null && !dissolving && scene != null && !scene.Occupied && !scene.Turning && !Dates.StayUp(Dates.Clock()); }
+    bool Calm()
+    {
+        if ((hiddenForFullscreen && (to == null || !to.Moving)) || pressed || menu.Visible || dialog || askingBirthday || scene == null || Dates.StayUp(Dates.Clock())) return false;
+        return down ? sunk >= 1 : sunk == 0 && leaving == null && !dissolving && !scene.Occupied && !scene.Turning;
+    }
 
     void Look(bool asked) // asked: someone chose it from the menu, so tell them how it went
     {
@@ -1691,7 +1762,9 @@ class CatWindow : Form
         {
             pressed = false; Capture = false;
             if (dragging) { dragging = false; centreX = Left + width / 2; SaveSettings(); }
-            else React(pressedAt.X, pressedAt.Y);
+            else if (down) Rise();
+            else if (arrow > 0 && OnButton(pressedAt.X / block, pressedAt.Y / block)) Duck();
+            else if (sunk == 0) React(pressedAt.X, pressedAt.Y);
         }
         if (e.Button == MouseButtons.Right) menu.Show(Cursor.Position);
     }
@@ -1719,7 +1792,7 @@ class CatWindow : Form
             }
         }
         if (full == hiddenForFullscreen) return;
-        hiddenForFullscreen = full; if (bubble != null) bubble.Visible = !full;
+        hiddenForFullscreen = full; if (bubble != null) bubble.Visible = !full && !down;
         // hide / show without activating; when coming back, return to the top
         Native.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | (full ? 0x80u : 0x40u));
     }
@@ -1727,6 +1800,8 @@ class CatWindow : Form
     // ---------------------------------------------------------------- menu + settings
     void BuildMenu()
     {
+        var hide = new ToolStripMenuItem("Hide him", null, delegate { if (down) Rise(); else Duck(); });
+        menu.Items.Add(hide); menu.Items.Add(new ToolStripSeparator());
         var scenes = new ToolStripMenuItem("Scene");
         var auto = new ToolStripMenuItem("Change with the date", null, delegate { Pin(null); });
         scenes.DropDownItems.Add(auto);
@@ -1747,9 +1822,9 @@ class CatWindow : Form
         menu.Items.Add(scenes);
 
         var how = new ToolStripMenuItem("Pose");
-        var himself = new ToolStripMenuItem("Let him decide", null, delegate { tryPose = null; ChoosePose(); });
+        var himself = new ToolStripMenuItem("Let him decide", null, delegate { tryPose = null; Rise(); ChoosePose(); });
         how.DropDownItems.Add(himself); how.DropDownItems.Add(new ToolStripSeparator());
-        foreach (var w in Habits.Poses) { string key = w[0]; how.DropDownItems.Add(new ToolStripMenuItem(w[1], null, delegate { tryPose = tryPose == key ? null : key; ChoosePose(); }) { Tag = key }); }
+        foreach (var w in Habits.Poses) { string key = w[0]; how.DropDownItems.Add(new ToolStripMenuItem(w[1], null, delegate { tryPose = tryPose == key ? null : key; Rise(); ChoosePose(); }) { Tag = key }); }
         menu.Items.Add(how);
 
         var weather = new ToolStripMenuItem("Weather");
@@ -1796,7 +1871,7 @@ class CatWindow : Form
         menu.Items.Add(through);
         menu.Items.Add(startup);
         var updates = new ToolStripMenuItem("Updates");
-        var news = new ToolStripMenuItem("What's new", null, delegate { ShowNews(News.Latest()); });
+        var news = new ToolStripMenuItem("What's new", null, delegate { Rise(); ShowNews(News.Latest()); });
         var itself = new ToolStripMenuItem("Update automatically", null, delegate { autoUpdate = !autoUpdate; if (!autoUpdate && found != null) { found = null; Updates.Clear(); } nextLook = DateTime.UtcNow; SaveSettings(); });
         var check = new ToolStripMenuItem("Check for updates now", null, delegate { Look(true); });
         updates.DropDownItems.Add(new ToolStripMenuItem("Version " + Updates.Version) { Enabled = false }); updates.DropDownItems.Add(news); updates.DropDownItems.Add(check); updates.DropDownItems.Add(itself);
@@ -1816,6 +1891,7 @@ class CatWindow : Form
             moon.Text = "Tonight: " + Dates.MoonName(Dates.Moon(DateTime.UtcNow)) + (Dates.Shower(Dates.Clock().Date.AddHours(20)) ? ", and shooting stars" : "");
             auto.Checked = pinned == null;
             birthday.Text = Dates.Birthday == 0 ? "Your birthday..." : "Your birthday: " + Dates.BirthdayText + "...";
+            hide.Text = down ? "Bring him back" : "Hide him";
             scenes.Text = "Scene: " + scene.Title;
             through.Checked = clickThrough;
             startup.Checked = Setup.Starts(Updates.Exe);
@@ -1865,13 +1941,13 @@ class CatWindow : Form
         if (startAfter) try { Setup.Start(Setup.Exe, true); } catch { }
         if (loaded) try { File.Delete(lived); } catch { }
     }
-    Handover Passing() { return new Handover { Began = DateTime.UtcNow.AddSeconds(-Now), Pose = pose, NextPose = nextPose, TryPose = tryPose, TryWeather = tryWeather, TryTime = tryTime, Snow = playSnow, Wet = playWet }; }
+    Handover Passing() { return new Handover { Began = DateTime.UtcNow.AddSeconds(-Now), Pose = pose, NextPose = nextPose, TryPose = tryPose, TryWeather = tryWeather, TryTime = tryTime, Snow = playSnow, Wet = playWet, Ears = down ? earsAt : -1 }; }
 
     // what's new since the last version whose news was read
     string seen = Updates.Version; Bubble bubble;
     void TellNews()
     {
-        if (seen == Updates.Version || bubble != null || from != null || to != null || askingBirthday || dialog || hiddenForFullscreen || clock.Elapsed.TotalSeconds < 4 || Dates.StayUp(Dates.Clock())) return;
+        if (seen == Updates.Version || bubble != null || from != null || to != null || askingBirthday || dialog || hiddenForFullscreen || sunk > 0 || clock.Elapsed.TotalSeconds < 4 || Dates.StayUp(Dates.Clock())) return;
         var news = News.Since(seen); if (news.Count == 0) { seen = Updates.Version; SaveSettings(); return; }
         ShowNews(news);
     }
@@ -1901,13 +1977,13 @@ class CatWindow : Form
     {
         if (key == null) tryPose = null;
         if (key == null || !Scene.Everyday(key)) tryWeather = tryTime = null; // holidays have no weather to try
-        pinned = key; ChooseScene(); Draw(); SaveSettings();
+        Rise(); pinned = key; ChooseScene(); Draw(); SaveSettings();
     }
 
     void PassClicks()
     {
         int ex = Native.GetWindowLong(Handle, -20);
-        Native.SetWindowLong(Handle, -20, clickThrough ? ex | 0x20 : ex & ~0x20);
+        Native.SetWindowLong(Handle, -20, clickThrough && !down ? ex | 0x20 : ex & ~0x20); // his ears can always be clicked
     }
 
     void LoadSettings()

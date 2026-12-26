@@ -24,6 +24,7 @@ He is made for Windows 11 and needs nothing else installed.
 
 - **Click him**, or anything around him, to see what happens.
 - **Drag him** along the taskbar to move him.
+- **Hide him** when you need the space: point at him and click the little arrow. He ducks down behind the taskbar with only his ears showing. Click them to bring him back.
 - **Right-click him** to choose his place, pose, size or weather, or to have him start with Windows.
 
 ## Updates

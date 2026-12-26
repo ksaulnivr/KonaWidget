@@ -1,3 +1,7 @@
+1.2.0
+- Need the space? Point at him and click the little arrow, and he ducks down behind the taskbar.
+- Click his ears to bring him back.
+
 1.1.0
 - After an update, a note like this tells you what changed.
 - On a new computer, he can move into a folder of his own and start with Windows.
