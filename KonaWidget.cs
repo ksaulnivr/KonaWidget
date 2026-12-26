@@ -20,6 +20,7 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("KonaWidget")]
 [assembly: AssemblyProduct("KonaWidget")]
 [assembly: AssemblyVersion(Updates.Version)]
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
 static class Program
 {
@@ -28,6 +29,16 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        try { Native.SetDefaultDllDirectories(0x800); } catch (EntryPointNotFoundException) { } // before anything else: Windows' libraries from Windows' own folder, never from the folder he is in, such as Downloads
+        Run(args);
+    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void Run(string[] args)
+    {
+        if (args.Length == 0 && Native.Elevated()) // he would hand those rights to files that any program can change
+        {
+            MessageBox.Show("He doesn't need administrator rights, and it's safer without them. Open him the normal way, with a double-click.", "KonaWidget", MessageBoxButtons.OK, MessageBoxIcon.Information); return;
+        }
         if (args.Length == 0 && Setup.LivesElsewhere()) return;
         one = new Mutex(true, "KonaWidget", out only);
         var from = Handover.Read(args); // started by the version he is taking over from, which is still on screen
@@ -154,18 +165,46 @@ class Place { public string Name; public double Lat, Lon; }
 
 static class Outside
 {
-    public static HttpWebRequest Ask(string url)
+    // Everything he gets from the internet comes through here: over https, only from the places named (or their subdomains), no more than max bytes, and within the time given.
+    public static byte[] Take(string url, int max, int seconds, params string[] places)
     {
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-        var q = (HttpWebRequest)WebRequest.Create(url); q.Timeout = q.ReadWriteTimeout = 15000; q.UserAgent = "TaskbarCat"; return q;
+        var at = new Uri(url); var time = Stopwatch.StartNew();
+        for (int hops = 0; hops < 6; hops++)
+        {
+            if (!Safe(at, places)) throw new InvalidDataException("sent to the wrong place");
+            var q = (HttpWebRequest)WebRequest.Create(at); q.Timeout = q.ReadWriteTimeout = 15000; q.UserAgent = "KonaWidget"; q.AllowAutoRedirect = false;
+            try
+            {
+                using (var a = (HttpWebResponse)q.GetResponse())
+                {
+                    int code = (int)a.StatusCode;
+                    if (code >= 300) { string to = a.Headers["Location"]; if (string.IsNullOrEmpty(to)) throw new InvalidDataException("sent nowhere"); at = new Uri(at, to); continue; }
+                    using (var from = a.GetResponseStream()) using (var all = new MemoryStream())
+                    {
+                        var part = new byte[65536]; int k;
+                        while ((k = from.Read(part, 0, part.Length)) > 0)
+                        {
+                            if (all.Length + k > max) throw new InvalidDataException("too much");
+                            if (time.Elapsed.TotalSeconds > seconds) throw new WebException("too slow", WebExceptionStatus.Timeout);
+                            all.Write(part, 0, k);
+                        }
+                        return all.ToArray();
+                    }
+                }
+            }
+            catch { q.Abort(); throw; }
+        }
+        throw new InvalidDataException("sent round in circles");
     }
-    static string Get(string url)
+    static bool Safe(Uri at, string[] places)
     {
-        using (var a = Ask(url).GetResponse()) using (var r = new StreamReader(a.GetResponseStream(), Encoding.UTF8)) return r.ReadToEnd();
+        return at.Scheme == "https" && at.IsDefaultPort && at.UserInfo == "" && Array.Exists(places, p => string.Equals(at.Host, p, StringComparison.OrdinalIgnoreCase) || at.Host.EndsWith("." + p, StringComparison.OrdinalIgnoreCase));
     }
+    static string Get(string url) { return Encoding.UTF8.GetString(Take(url, 1 << 20, 60, "open-meteo.com")); }
     static Dictionary<string, object> Json(string s) { return (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(s); }
     static DateTime When(object o) { return DateTime.Parse((string)o, CultureInfo.InvariantCulture); }
-    static double Num(object o) { return Convert.ToDouble(o, CultureInfo.InvariantCulture); }
+    static double Num(object o) { double d = Convert.ToDouble(o, CultureInfo.InvariantCulture); if (!(Math.Abs(d) < 1e6)) throw new InvalidDataException("not a number to believe"); return d; }
 
     public static Report Now(double lat, double lon)
     {
@@ -200,6 +239,9 @@ static class Outside
 
     const string States = "AL Alabama,AK Alaska,AZ Arizona,AR Arkansas,CA California,CO Colorado,CT Connecticut,DE Delaware,DC District of Columbia,FL Florida,GA Georgia,HI Hawaii,ID Idaho,IL Illinois,IN Indiana,IA Iowa,KS Kansas,KY Kentucky,LA Louisiana,ME Maine,MD Maryland,MA Massachusetts,MI Michigan,MN Minnesota,MS Mississippi,MO Missouri,MT Montana,NE Nebraska,NV Nevada,NH New Hampshire,NJ New Jersey,NM New Mexico,NY New York,NC North Carolina,ND North Dakota,OH Ohio,OK Oklahoma,OR Oregon,PA Pennsylvania,RI Rhode Island,SC South Carolina,SD South Dakota,TN Tennessee,TX Texas,UT Utah,VT Vermont,VA Virginia,WA Washington,WV West Virginia,WI Wisconsin,WY Wyoming";
 
+    // a name fit for a menu and for settings.txt
+    static string Plain(string s) { var b = new StringBuilder(); foreach (char c in s) if (b.Length < 100) b.Append(c == '|' || char.IsControl(c) ? ' ' : c); return b.ToString(); }
+
     // "Austin", "Austin, TX" or "Austin, Texas"
     public static List<Place> Find(string text)
     {
@@ -212,7 +254,7 @@ static class Outside
         {
             var name = new List<string>();
             foreach (var k in new[] { "name", "admin1", "country" }) { object v; if (r.TryGetValue(k, out v) && v != null && !name.Contains((string)v)) name.Add((string)v); }
-            all.Add(new Place { Name = string.Join(", ", name.ToArray()).Replace('|', ' '), Lat = Math.Round(Num(r["latitude"]), 1), Lon = Math.Round(Num(r["longitude"]), 1) });
+            all.Add(new Place { Name = Plain(string.Join(", ", name.ToArray())), Lat = Math.Round(Num(r["latitude"]), 1), Lon = Math.Round(Num(r["longitude"]), 1) });
         }
         var fit = all.FindAll(p => p.Name.IndexOf(", " + more, StringComparison.OrdinalIgnoreCase) >= 0);
         if (more != "" && fit.Count > 0) all = fit;
@@ -301,6 +343,7 @@ class BirthdayBox : Form
                 all.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(300, 0), Margin = new Padding(20, 2, 3, 0), ForeColor = SystemColors.GrayText, Text = "So he doesn't get lost when you tidy up. The file you opened moves there, and you'll find him in the Start menu." });
             }
             all.Controls.Add(startup);
+            if (homeless && Setup.Exposed) folder.CheckedChanged += delegate { startup.Enabled = folder.Checked; startup.Checked = folder.Checked; }; // not from Downloads, where any website can leave a file by his name
         }
         ok.Anchor = AnchorStyles.Right; ok.Margin = new Padding(3, 14, 3, 0); all.Controls.Add(ok); Controls.Add(all);
         month.SelectedIndexChanged += delegate { Days(); };
@@ -1110,7 +1153,7 @@ class Scene
 // New versions come from the project's page on GitHub. Each is signed with a key that only its author has, and he takes nothing else.
 static class Updates
 {
-    public const string Version = "1.3.0";
+    public const string Version = "1.3.1";
     const string Home = "https://github.com/ksaulnivr/KonaWidget/releases/";
     const string Key = "<RSAKeyValue><Modulus>mbOEQ66PSKhVsx9btjt81wPIowcjfvA3JpwbX5eImj4H7b/VCi9lSQAvpU2REX5UTXFe8XjqfkCOgcz2jWwRFZb4g6CG6qa1bnDQfiNaKhwE5MxoYc4WxEUKR3AjlLTIocCNajR/SnPTVvuT4/828LA0GgI+bJIA2wt6/32n4G7MG4P9dq9W1eouirpAiilKP3gKkKQupN5DoIVAn/PyaoaC1ifrTB4L5WSe2JEsRjdPbD60XvuZ7UMFI0iwSxtUBRSe4XPzJklUzJeZLVO0kj8DncssVMwYWV7f3E5qcgKVtteXPE7xL6+ZMSbGGvd0ku70rt/ouKCRbQ77Ihbs7Ztj4XFTBhsWYsRgMZeGdTD/xFhmN5FeWM7CkKyPNZudWlV7jkGHZALnMKcG/mfvcuM61wuO92nF1QPF6+a1EjuK1owi2rk8wQtCLNgMKzeIdgSjsxidzlxJdTO7w/4BZsFlJjU6wWveQKPqeuejugRGifjYjlVF+g5gwApTNJ+5</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
     public static readonly string Exe = Application.ExecutablePath, Fresh = Exe + ".new",
@@ -1122,30 +1165,32 @@ static class Updates
     // the version number of a newer one, downloaded and checked and waiting in Fresh; null if this is the newest. Throws if anything is amiss
     public static string Fetch(string except)
     {
-        var text = new char[4096]; int n;
-        using (var a = Outside.Ask(Home + "latest/download/update.txt").GetResponse()) using (var r = new StreamReader(a.GetResponseStream(), Encoding.UTF8)) n = r.ReadBlock(text, 0, text.Length);
-        var p = new string(text, 0, n).Replace("\r", "").Split('\n'); if (p.Length < 4) throw new InvalidDataException("not a version note");
-        System.Version there = new System.Version(p[0]); long size = long.Parse(p[1], NumberStyles.None, CultureInfo.InvariantCulture);
+        var p = Encoding.UTF8.GetString(Outside.Take(Home + "latest/download/update.txt", 4096, 60, Places)).Replace("\r", "").Split('\n'); if (p.Length < 4) throw new InvalidDataException("not a version note");
         using (var rsa = new RSACryptoServiceProvider())
         {
             rsa.PersistKeyInCsp = false; rsa.FromXmlString(Key);
             if (!rsa.VerifyData(Encoding.UTF8.GetBytes(What(p[0], p[1], p[2])), "SHA256", Convert.FromBase64String(p[3]))) throw new InvalidDataException("not signed by the author");
         }
+        System.Version there = new System.Version(p[0]); int size = int.Parse(p[1], NumberStyles.None, CultureInfo.InvariantCulture);
         if (there <= new System.Version(Version) || p[0] == except) return null;
-        try
-        {
-            using (var sha = SHA256.Create()) using (var f = new FileStream(Fresh, FileMode.Create, FileAccess.Write, FileShare.None))
-            using (var a = Outside.Ask(Home + "download/v" + p[0] + "/KonaWidget.exe").GetResponse()) using (var from = a.GetResponseStream())
-            {
-                var part = new byte[65536]; long all = 0; int k;
-                while ((k = from.Read(part, 0, part.Length)) > 0) { all += k; if (all > size) break; f.Write(part, 0, k); sha.TransformBlock(part, 0, k, null, 0); }
-                sha.TransformFinalBlock(part, 0, 0);
-                if (all != size || !string.Equals(BitConverter.ToString(sha.Hash).Replace("-", ""), p[2], StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("not the file that was signed");
-                f.Flush(true);
-            }
-        }
-        catch { Clear(); throw; }
+        var file = Outside.Take(Home + "download/v" + p[0] + "/KonaWidget.exe", Math.Min(size, 100 << 20), 1800, Places);
+        if (file.Length != size || !Same(file, p[2])) throw new InvalidDataException("not the file that was signed");
+        try { if (File.Exists(Fresh)) File.Delete(Fresh); using (var f = new FileStream(Fresh, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { f.Write(file, 0, file.Length); f.Flush(true); } } catch { Clear(); throw; }
+        Wanted = p[2];
         return p[0];
+    }
+    static readonly string[] Places = { "github.com", "githubusercontent.com" };
+    static volatile string Wanted; // the fingerprint that was signed
+    static bool Same(byte[] file, string hash) { using (var sha = SHA256.Create()) return string.Equals(BitConverter.ToString(sha.ComputeHash(file)).Replace("-", ""), hash, StringComparison.OrdinalIgnoreCase); }
+
+    // Hours can go by between the download and a good moment to switch, so the file is checked again where it will be started from,
+    // and held so that nobody can change or swap it until it is running.
+    public static FileStream Hold(string exe, string hash = null)
+    {
+        FileStream f = null;
+        for (int i = 0; f == null; i++) try { f = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.Read); } catch (IOException) { if (i == 20) throw; Thread.Sleep(100); } // a virus scanner may be at it
+        using (var sha = SHA256.Create()) if (string.Equals(BitConverter.ToString(sha.ComputeHash(f)).Replace("-", ""), hash ?? Wanted, StringComparison.OrdinalIgnoreCase)) return f;
+        f.Dispose(); throw new InvalidDataException("changed since it was checked");
     }
     public static void Clear() { try { File.Delete(Fresh); } catch { } }
 }
@@ -1159,6 +1204,29 @@ static class Setup
     public static readonly string Exe = Path.Combine(Folder, "KonaWidget.exe"), Settings = Path.Combine(Folder, "settings.txt");
 
     static bool Home { get { return string.Equals(Updates.Exe, Exe, StringComparison.OrdinalIgnoreCase); } }
+    // where any website can leave a file: nothing there may start with Windows
+    public static bool Exposed
+    {
+        get
+        {
+            string here = Path.GetDirectoryName(Updates.Exe), temp = Path.GetTempPath();
+            return Path.GetPathRoot(here) == here || string.Equals(here, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), StringComparison.OrdinalIgnoreCase) || string.Equals(Path.GetFileName(here), "Downloads", StringComparison.OrdinalIgnoreCase)
+                || (here + "\\").StartsWith(temp, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+    // can everyone who uses this computer change what is in there? Folders outside your own are often like that
+    static bool Shared(string folder)
+    {
+        try
+        {
+            const System.Security.AccessControl.FileSystemRights Change = System.Security.AccessControl.FileSystemRights.CreateFiles | System.Security.AccessControl.FileSystemRights.Delete;
+            foreach (System.Security.AccessControl.FileSystemAccessRule r in Directory.GetAccessControl(folder).GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)))
+                if (r.AccessControlType == System.Security.AccessControl.AccessControlType.Allow && (r.FileSystemRights & Change) != 0 && Array.IndexOf(new[] { "S-1-1-0", "S-1-5-11", "S-1-5-32-545" }, r.IdentityReference.Value) >= 0) return true; // everyone, anyone signed in, users
+        }
+        catch { }
+        return false;
+    }
+
     // among other people's files?
     public static bool Homeless
     {
@@ -1167,7 +1235,7 @@ static class Setup
             if (Home) return false;
             string here = Path.GetDirectoryName(Updates.Exe);
             try { foreach (var f in Directory.GetFileSystemEntries(here)) { string n = Path.GetFileName(f); if (f != Updates.Exe && f != Updates.Previous && f != Updates.Fresh && n != "settings.txt" && n != "desktop.ini") return true; } } catch { }
-            return Path.GetPathRoot(here) == here || here == Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) || string.Equals(Path.GetFileName(here), "Downloads", StringComparison.OrdinalIgnoreCase);
+            return Exposed || Shared(here);
         }
     }
 
@@ -1176,7 +1244,7 @@ static class Setup
     {
         try
         {
-            if (Home || File.Exists(Path.Combine(Path.GetDirectoryName(Updates.Exe), "settings.txt")) || !File.Exists(Exe) || !File.Exists(Settings)) return false;
+            if (Home || CatWindow.His(Path.Combine(Path.GetDirectoryName(Updates.Exe), "settings.txt")) || !File.Exists(Exe) || !File.Exists(Settings)) return false;
             if (new System.Version(FileVersionInfo.GetVersionInfo(Exe).FileVersion) < Assembly.GetExecutingAssembly().GetName().Version) try { Copy(); } catch (IOException) { } // he is running; he'll update himself
             Process.Start(new ProcessStartInfo(Exe) { UseShellExecute = false, WorkingDirectory = Folder }); return true;
         }
@@ -1201,7 +1269,7 @@ static class Setup
     {
         try { if (Home && File.Exists(old) && !string.Equals(old, Exe, StringComparison.OrdinalIgnoreCase) && Hash(old) == Hash(Exe)) File.Delete(old); return true; } catch { return false; }
     }
-    static string Hash(string file) { using (var sha = SHA256.Create()) using (var f = File.OpenRead(file)) return Convert.ToBase64String(sha.ComputeHash(f)); }
+    public static string Hash(string file) { using (var sha = SHA256.Create()) using (var f = File.OpenRead(file)) return BitConverter.ToString(sha.ComputeHash(f)).Replace("-", ""); }
 }
 
 // news.txt: a version number on a line, then what is new in it, a line each starting with a dash; the newest version first
@@ -1319,11 +1387,11 @@ class Handover
     {
         string name = "KonaWidget-" + Guid.NewGuid().ToString("N"); version = v; Open(name);
         try { File.Replace(Updates.Fresh, Updates.Exe, Updates.Previous, true); } catch { if (!File.Exists(Updates.Exe)) Undo(); throw; }
-        Launch(name, Updates.Exe);
+        try { using (Updates.Hold(Updates.Exe)) Launch(name, Updates.Exe); } catch (InvalidOperationException) { throw; } catch { Undo(); throw; }
     }
     public void Move()
     {
-        string name = "KonaWidget-" + Guid.NewGuid().ToString("N"); Moving = true; Open(name); Launch(name, Setup.Exe);
+        string name = "KonaWidget-" + Guid.NewGuid().ToString("N"); Moving = true; Open(name); using (Updates.Hold(Setup.Exe, Setup.Hash(Updates.Exe))) Launch(name, Setup.Exe);
     }
     void Launch(string name, string exe)
     {
@@ -1358,6 +1426,9 @@ class Handover
             Func<int, string> word = i => a[i] == "-" ? null : a[i]; Func<int, double> number = i => double.Parse(a[i], CultureInfo.InvariantCulture);
             var h = new Handover { Began = new DateTime(long.Parse(a[2], CultureInfo.InvariantCulture), DateTimeKind.Utc), Pose = a[3], NextPose = number(4), TryPose = word(5), TryWeather = word(6), TryTime = word(7), Snow = number(8), Wet = number(9), Original = a.Length > 10 ? word(10) : null, Ears = a.Length > 11 ? (int)number(11) : -1 }; // the first ten stay as they are: older versions send them
             if (Array.Find(Habits.Poses, p => p[0] == h.Pose) == null) h.Pose = "lie"; // one this version doesn't have
+            if (h.TryWeather != null && Array.IndexOf(new[] { "clear", "cloudy", "rain", "storm", "snow", "fog", "wind" }, h.TryWeather) < 0) h.TryWeather = null;
+            if (h.TryTime != null && Array.IndexOf(new[] { "dawn", "morning", "noon", "dusk", "night" }, h.TryTime) < 0) h.TryTime = null;
+            if (Math.Abs((DateTime.UtcNow - h.Began).TotalDays) > 3650) h.Began = DateTime.UtcNow;
             if (h.TryPose != null && Array.Find(Habits.Poses, p => p[0] == h.TryPose) == null) h.TryPose = null;
             h.Open(a[1]); h.until = DateTime.UtcNow.AddMinutes(10); return h;
         }
@@ -1718,7 +1789,7 @@ class CatWindow : Form
             if (to.Moving)
             {
                 if (to.Ready && Calm() && to.Finish()) { MovedIn(); Close(); }
-                else if (to.Failed || (to.Ready && Calm())) { to.Undo(); to = null; StayPut(); if (startAfter) try { Setup.Start(Updates.Exe, true); } catch { } ChooseScene(); SaveSettings(); }
+                else if (to.Failed || (to.Ready && Calm())) { to.Undo(); to = null; StayPut(); if (startAfter && !Setup.Exposed) try { Setup.Start(Updates.Exe, true); } catch { } ChooseScene(); SaveSettings(); }
                 return;
             }
             if (to.Failed) { bool fine = to.GaveUp; string v = to.Undo(); to = null; if (fine) nextLook = DateTime.UtcNow.AddHours(1); else skip = v; SaveSettings(); }
@@ -1750,7 +1821,8 @@ class CatWindow : Form
         ThreadPool.QueueUserWorkItem(delegate
         {
             string v = null, say; bool ok = false;
-            try { v = Updates.Fetch(except); ok = true; say = v == null ? "He's up to date: version " + Updates.Version + "." : "Found version " + v + ". He'll switch to it in a moment."; }
+            try { v = Updates.Fetch(except); ok = true; if (v != null && !asked && !autoUpdate) { Updates.Clear(); v = null; } // turned off meanwhile
+                say = v == null ? "He's up to date: version " + Updates.Version + "." : "Found version " + v + ". He'll switch to it in a moment."; }
             catch (UnauthorizedAccessException) { say = "He can't update himself in this folder. Move him to a folder of your own, such as Documents."; }
             catch (InvalidDataException) { say = "The update didn't pass its safety check, so he left it alone."; }
             catch { say = "Couldn't look for a new version. He'll try again later."; }
@@ -1904,7 +1976,15 @@ class CatWindow : Form
         var startup = new ToolStripMenuItem("Start with Windows");
         startup.Click += delegate
         {
-            Setup.Start(Updates.Exe, !Setup.Starts(Updates.Exe));
+            bool on = !Setup.Starts(Updates.Exe);
+            if (on && Setup.Exposed)
+            {
+                if (to != null) return;
+                dialog = true; var answer = MessageBox.Show("To start with Windows he needs a folder of his own. Websites can leave files where he is now, and that isn't safe.\n\nMove him there?", "KonaWidget", MessageBoxButtons.OKCancel, MessageBoxIcon.Question); dialog = false;
+                if (answer == DialogResult.OK) { startAfter = true; MoveIn(); }
+                return;
+            }
+            Setup.Start(Updates.Exe, on);
         };
         menu.Items.Add(through);
         menu.Items.Add(startup);
@@ -2006,7 +2086,7 @@ class CatWindow : Form
             if (box.ShowDialog() == DialogResult.OK && box.Chosen != 0)
             {
                 Dates.Birthday = box.Chosen; if (isNew) startAfter = box.Startup;
-                if (!isNew || !box.OwnFolder || !MoveIn()) { if (isNew && startAfter) try { Setup.Start(Updates.Exe, true); } catch { } ChooseScene(); SaveSettings(); }
+                if (!isNew || !box.OwnFolder || !MoveIn()) { if (isNew && startAfter && !Setup.Exposed) try { Setup.Start(Updates.Exe, true); } catch { } ChooseScene(); SaveSettings(); }
             }
         askingBirthday = false;
     }
@@ -2024,13 +2104,19 @@ class CatWindow : Form
         Native.SetWindowLong(Handle, -20, clickThrough && !down ? ex | 0x20 : ex & ~0x20); // his ears can always be clicked
     }
 
+    // is this a settings.txt of his? In a folder like Downloads it may well be another program's
+    public static bool His(string file)
+    {
+        try { int s; if (new FileInfo(file).Length > 4096) return false; var p = File.ReadAllText(file).Split('|'); return p.Length > 3 && int.TryParse(p[0], out s) && Array.IndexOf(Sizes, s) >= 0; } catch { return false; }
+    }
+
     void LoadSettings()
     {
         try
         {
+            if (!His(settingsPath) && File.Exists(settingsPath)) settingsPath = Path.Combine(Path.GetDirectoryName(settingsPath), "KonaWidget settings.txt"); // that one belongs to something else, so leave it be
             var p = File.ReadAllText(settingsPath).Split('|');
-            int s = int.Parse(p[0]);
-            if (Array.IndexOf(Sizes, s) >= 0) size = s;
+            size = int.Parse(p[0]);
             centreX = int.Parse(p[1]); clickThrough = p[2] == "1"; screenName = p[3];
             if (p.Length > 4 && Scene.Exists(p[4].Trim())) pinned = p[4].Trim();
             if (p.Length > 8)
@@ -2080,6 +2166,12 @@ static class Native
         void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int max, out int icon); void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int icon);
         void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, int reserved); void Resolve(IntPtr window, int flags); void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
     }
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int which, out int value, int size, out int needed);
+    public static bool Elevated() // started with "Run as administrator" by someone who normally isn't; where Windows makes no difference, neither does he
+    {
+        try { int kind, n; using (var me = System.Security.Principal.WindowsIdentity.GetCurrent()) return GetTokenInformation(me.Token, 18, out kind, 4, out n) && kind == 2; } catch { return false; }
+    }
+    [DllImport("kernel32.dll")] public static extern bool SetDefaultDllDirectories(uint which);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
     public static float Dpi(IntPtr h) { try { uint d = GetDpiForWindow(h); return d == 0 ? 96 : d; } catch (EntryPointNotFoundException) { return 96; } }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int x, y; }

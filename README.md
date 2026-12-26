@@ -20,6 +20,8 @@ After that he is in your Start menu.
 
 He is made for Windows 11 and needs nothing else installed.
 
+To stay safe, only get him from this page, and let him have the folder of his own: other websites can leave files in Downloads, but not in there. He never needs administrator rights.
+
 ## Living with him
 
 - **Click him**, or anything around him, to see what happens.
@@ -34,7 +36,7 @@ He looks here for a new version once a day and switches to it by himself. Every 
 ## Removing him
 
 1. Right-click him, untick **Start with Windows**, then choose **Quit**.
-2. Paste `%LOCALAPPDATA%\Programs` into the address bar of File Explorer and delete the `KonaWidget` folder. If you kept him in a folder of your choice, delete that instead.
+2. Paste `%LOCALAPPDATA%\Programs` into the address bar of File Explorer and delete the `KonaWidget` folder. If you kept him somewhere else, delete that instead.
 3. In the Start menu, right-click KonaWidget, choose **Open file location** and delete the shortcut.
 
 ## Privacy
