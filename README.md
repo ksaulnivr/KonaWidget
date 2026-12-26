@@ -35,9 +35,9 @@ He looks here for a new version once a day and switches to it by himself. Every 
 
 ## Removing him
 
-1. Right-click him, untick **Start with Windows**, then choose **Quit**.
-2. Paste `%LOCALAPPDATA%\Programs` into the address bar of File Explorer and delete the `KonaWidget` folder. If you kept him somewhere else, delete that instead.
-3. In the Start menu, right-click KonaWidget, choose **Open file location** and delete the shortcut.
+Open Windows **Settings**, choose **Apps**, then **Installed apps**. Find KonaWidget, click the three dots and choose **Uninstall**. That takes away everything of his: the app, his settings, and his places in the Start menu and at startup.
+
+If he isn't in that list, he is still in your Downloads folder or on your desktop. Right-click him, choose **Quit**, and delete `KonaWidget.exe` and his `settings.txt`.
 
 ## Privacy
 

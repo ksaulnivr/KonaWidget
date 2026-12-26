@@ -35,6 +35,7 @@ static class Program
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static void Run(string[] args)
     {
+        if (args.Length > 0 && args[0] == "remove") { Setup.Remove(args.Length > 1 && args[1] == "quietly"); return; } // from Windows' own list of apps
         if (args.Length == 0 && Native.Elevated()) // he would hand those rights to files that any program can change
         {
             MessageBox.Show("He doesn't need administrator rights, and it's safer without them. Open him the normal way, with a double-click.", "KonaWidget", MessageBoxButtons.OK, MessageBoxIcon.Information); return;
@@ -1153,7 +1154,7 @@ class Scene
 // New versions come from the project's page on GitHub. Each is signed with a key that only its author has, and he takes nothing else.
 static class Updates
 {
-    public const string Version = "1.3.1";
+    public const string Version = "1.4.0";
     const string Home = "https://github.com/ksaulnivr/KonaWidget/releases/";
     const string Key = "<RSAKeyValue><Modulus>mbOEQ66PSKhVsx9btjt81wPIowcjfvA3JpwbX5eImj4H7b/VCi9lSQAvpU2REX5UTXFe8XjqfkCOgcz2jWwRFZb4g6CG6qa1bnDQfiNaKhwE5MxoYc4WxEUKR3AjlLTIocCNajR/SnPTVvuT4/828LA0GgI+bJIA2wt6/32n4G7MG4P9dq9W1eouirpAiilKP3gKkKQupN5DoIVAn/PyaoaC1ifrTB4L5WSe2JEsRjdPbD60XvuZ7UMFI0iwSxtUBRSe4XPzJklUzJeZLVO0kj8DncssVMwYWV7f3E5qcgKVtteXPE7xL6+ZMSbGGvd0ku70rt/ouKCRbQ77Ihbs7Ztj4XFTBhsWYsRgMZeGdTD/xFhmN5FeWM7CkKyPNZudWlV7jkGHZALnMKcG/mfvcuM61wuO92nF1QPF6+a1EjuK1owi2rk8wQtCLNgMKzeIdgSjsxidzlxJdTO7w/4BZsFlJjU6wWveQKPqeuejugRGifjYjlVF+g5gwApTNJ+5</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
     public static readonly string Exe = Application.ExecutablePath, Fresh = Exe + ".new",
@@ -1262,6 +1263,56 @@ static class Setup
     {
         var link = (Native.IShellLink)new Native.ShellLink(); link.SetPath(Exe); link.SetWorkingDirectory(Folder); link.SetDescription("A cat for your taskbar");
         ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(Link, true); Marshal.ReleaseComObject(link);
+    }
+
+    // ---- in Windows' list of apps, where he can be removed like any other
+    const string AppKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KonaWidget";
+    static string Remover { get { return "\"" + Updates.Exe + "\" remove"; } }
+    public static void List() // at every start, so the version there is the right one
+    {
+        if (Exposed) return; // Windows would run whatever has his name there by then
+        using (var k = Registry.CurrentUser.CreateSubKey(AppKey))
+        {
+            k.SetValue("DisplayName", "KonaWidget"); k.SetValue("DisplayVersion", Updates.Version); k.SetValue("Publisher", "KonaWidget"); k.SetValue("DisplayIcon", "\"" + Updates.Exe + "\"");
+            k.SetValue("InstallLocation", Path.GetDirectoryName(Updates.Exe)); k.SetValue("UninstallString", Remover); k.SetValue("QuietUninstallString", Remover + " quietly");
+            k.SetValue("EstimatedSize", (int)(new FileInfo(Updates.Exe).Length / 1024), RegistryValueKind.DWord); k.SetValue("NoModify", 1, RegistryValueKind.DWord); k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            if (k.GetValue("InstallDate") == null) k.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
+        }
+    }
+
+    // Only what is his goes. Whatever else is in the folder stays, and then so does the folder.
+    public static void Remove(bool quietly)
+    {
+        try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
+        Application.EnableVisualStyles();
+        if (!quietly) using (var front = new Form { TopMost = true })
+            if (MessageBox.Show(front, "Remove KonaWidget from this computer?\n\nHe'll leave your taskbar, and the birthday and city you told him are deleted too.", "KonaWidget", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        SendAway();
+        string here = Path.GetDirectoryName(Updates.Exe);
+        try { if (Starts(Updates.Exe)) Start(Updates.Exe, false); } catch { }
+        try { if (Home || !File.Exists(Exe)) File.Delete(Link); } catch { }
+        foreach (var f in new[] { Path.Combine(here, "settings.txt"), Path.Combine(here, "KonaWidget settings.txt") }) try { if (CatWindow.His(f)) File.Delete(f); } catch { }
+        foreach (var f in new[] { Updates.Previous, Updates.Fresh }) try { File.Delete(f); } catch { }
+        try { bool mine; using (var k = Registry.CurrentUser.OpenSubKey(AppKey)) mine = k != null && string.Equals(k.GetValue("UninstallString") as string, Remover, StringComparison.OrdinalIgnoreCase); if (mine) Registry.CurrentUser.DeleteSubKey(AppKey, false); } catch { }
+        // a program can't delete itself while it runs, so Windows' command line does it a moment later; the names go along as variables, so nothing in them can be taken for a command
+        string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        var last = new ProcessStartInfo(Path.Combine(system, "cmd.exe"), "/d /v:off /c for /l %i in (1,1,30) do if exist \"%KONA_EXE%\" (del /f /q \"%KONA_EXE%\" & if exist \"%KONA_EXE%\" \"%KONA_SYS%\\ping.exe\" -n 2 127.0.0.1) else (rd \"%KONA_DIR%\" & exit)") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = system };
+        last.EnvironmentVariables["KONA_EXE"] = Updates.Exe; last.EnvironmentVariables["KONA_DIR"] = here; last.EnvironmentVariables["KONA_SYS"] = system;
+        try { Process.Start(last).Dispose(); } catch { }
+    }
+
+    // the one on the taskbar: asked to go, as Quit does, and after a few seconds made to
+    static void SendAway()
+    {
+        int me = Process.GetCurrentProcess().Id;
+        foreach (var p in Process.GetProcesses())
+            using (p) try
+            {
+                if (p.Id == me || !p.ProcessName.StartsWith(Path.GetFileNameWithoutExtension(Updates.Exe), StringComparison.OrdinalIgnoreCase) || !string.Equals(p.MainModule.FileName, Updates.Exe, StringComparison.OrdinalIgnoreCase)) continue;
+                for (int i = 0; i < 10 && !p.HasExited; i++) { Native.AskToClose(p.Id, "KonaWidget"); p.WaitForExit(500); }
+                if (!p.HasExited) { p.Kill(); p.WaitForExit(5000); }
+            }
+            catch { } // not one of ours to look at
     }
 
     // the file he was opened from, once he has moved out of it; only if it is the very same one
@@ -1387,7 +1438,7 @@ class Handover
     {
         string name = "KonaWidget-" + Guid.NewGuid().ToString("N"); version = v; Open(name);
         try { File.Replace(Updates.Fresh, Updates.Exe, Updates.Previous, true); } catch { if (!File.Exists(Updates.Exe)) Undo(); throw; }
-        try { using (Updates.Hold(Updates.Exe)) Launch(name, Updates.Exe); } catch (InvalidOperationException) { throw; } catch { Undo(); throw; }
+        try { using (Updates.Hold(Updates.Exe)) Launch(name, Updates.Exe); } catch { Undo(); throw; } // only once the file is let go of: while it is held, the old one can't be put back
     }
     public void Move()
     {
@@ -1401,7 +1452,7 @@ class Handover
                 { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) });
             until = DateTime.UtcNow.AddSeconds(45);
         }
-        catch (Exception e) { Undo(); throw new InvalidOperationException("the new version doesn't start here", e); }
+        catch (Exception e) { throw new InvalidOperationException("the new version doesn't start here", e); }
     }
     public bool GaveUp { get { return next.HasExited && next.ExitCode == 0; } } // it was fine, but there was never a good moment
     public bool Ready { get { return ready.WaitOne(0) && !next.HasExited; } }
@@ -1440,6 +1491,19 @@ class Handover
     public bool Forgotten { get { return DateTime.UtcNow > until; } }
 }
 
+// His menu, and the menus that open out of it: none of them reaches below Floor, the top of him. Opened from the icon by the clock there is no such floor.
+class AboveMenu : ContextMenuStrip
+{
+    public static int Floor = int.MaxValue;
+    public static int Fit(int y, int height, int x) { return Floor == int.MaxValue ? y : Math.Max(Screen.FromPoint(new Point(x, Floor)).WorkingArea.Top, Math.Min(y, Floor - height)); }
+    protected override void OnClosed(ToolStripDropDownClosedEventArgs e) { base.OnClosed(e); Floor = int.MaxValue; }
+}
+class AboveItem : ToolStripMenuItem
+{
+    public AboveItem(string text) : base(text) { }
+    protected override Point DropDownLocation { get { var p = base.DropDownLocation; return HasDropDownItems ? new Point(p.X, AboveMenu.Fit(p.Y, DropDown.GetPreferredSize(Size.Empty).Height, p.X)) : p; } }
+}
+
 class CatWindow : Form
 {
     static readonly int[] Sizes = { 240, 360, 480, 640 }, Blocks = { 3, 5, 7, 9 };
@@ -1451,7 +1515,7 @@ class CatWindow : Form
     double Now { get { return head + clock.Elapsed.TotalSeconds; } }
     Handover from, to; // the version he comes from, until it has gone; the one he is going to
     readonly NotifyIcon tray = new NotifyIcon();
-    readonly ContextMenuStrip menu = new ContextMenuStrip();
+    readonly AboveMenu menu = new AboveMenu();
     Scene scene;
     string pinned; // the scene picked by hand, or null to go by the date
     bool weatherOn; Place city; // the city whose weather he has
@@ -1487,7 +1551,7 @@ class CatWindow : Form
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         tray.Icon = Icon; tray.Text = "KonaWidget"; tray.ContextMenuStrip = menu; tray.Visible = from == null;
         tick.Tick += delegate { Advance(); };
-        watch.Tick += delegate { CheckFullscreen(); if (from == null && Program.Claim() && original != null && (Setup.Tidy(original) || ++tidied > 20)) original = null; AskWeather(); Play(); ChooseScene(); if (to == null && from == null) ChoosePose(); TakeOver(); if (!quitting) KeepNew(); if (!quitting) TellNews(); };
+        watch.Tick += delegate { CheckFullscreen(); if (from == null && Program.Claim() && original != null && (Setup.Tidy(original) || ++tidied > 20)) original = null; Listed(); AskWeather(); Play(); ChooseScene(); if (to == null && from == null) ChoosePose(); TakeOver(); if (!quitting) KeepNew(); if (!quitting) TellNews(); };
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
     }
@@ -1780,6 +1844,10 @@ class CatWindow : Form
         if (Dates.Birthday == 0) BeginInvoke((Action)SetBirthday);
     }
 
+    // once he is here to stay: not before he is welcomed, or while he is moving
+    bool listed;
+    void Listed() { if (listed || from != null || to != null || Dates.Birthday == 0 || !Program.Claim()) return; listed = true; try { Setup.List(); } catch { } }
+
     // look a minute after starting and then once a day; an hour after a failure
     void KeepNew()
     {
@@ -1876,7 +1944,7 @@ class CatWindow : Form
             else if (arrow > 0 && OnButton(pressedAt.X / block, pressedAt.Y / block)) Duck();
             else if (sunk == 0) React(pressedAt.X, pressedAt.Y);
         }
-        if (e.Button == MouseButtons.Right) menu.Show(Cursor.Position);
+        if (e.Button == MouseButtons.Right) ShowMenu(Cursor.Position.X);
     }
 
     void React(int x, int y)
@@ -1908,11 +1976,21 @@ class CatWindow : Form
     }
 
     // ---------------------------------------------------------------- menu + settings
+    // over the top of him, or of his ears while he hides, so he is never covered up; near the mouse, and all of it on his screen
+    void ShowMenu(int x)
+    {
+        int first = 0; while (first < shown.Length && ((uint)shown[first] >> 24) == 0) first++;
+        var a = Screen.FromHandle(Handle).WorkingArea; int top = Top + (first < shown.Length ? first / ClipFile.W : 0) * block - block;
+        AboveMenu.Floor = top; var need = menu.GetPreferredSize(Size.Empty);
+        x = Math.Max(Left, Math.Min(Right - need.Width, x - need.Width / 2)); if (need.Width > Width) x = Left + (Width - need.Width) / 2;
+        menu.Show(new Point(Math.Max(a.Left, Math.Min(a.Right - need.Width, x)), Math.Max(a.Top, top - need.Height)));
+    }
+
     void BuildMenu()
     {
         var hide = new ToolStripMenuItem("Hide him", null, delegate { if (down) Rise(); else Duck(); });
         menu.Items.Add(hide); menu.Items.Add(new ToolStripSeparator());
-        var scenes = new ToolStripMenuItem("Scene");
+        var scenes = new AboveItem("Scene");
         var auto = new ToolStripMenuItem("Change with the date", null, delegate { Pin(null); });
         scenes.DropDownItems.Add(auto);
         scenes.DropDownItems.Add(new ToolStripSeparator());
@@ -1921,7 +1999,7 @@ class CatWindow : Form
         {
             var into = scenes;
             if (season == "") scenes.DropDownItems.Add(new ToolStripSeparator());
-            else scenes.DropDownItems.Add(into = new ToolStripMenuItem(season));
+            else scenes.DropDownItems.Add(into = new AboveItem(season));
             foreach (var s in Scene.All)
             {
                 if (s[3] != season.ToLowerInvariant()) continue;
@@ -1931,13 +2009,13 @@ class CatWindow : Form
         }
         menu.Items.Add(scenes);
 
-        var how = new ToolStripMenuItem("Pose");
+        var how = new AboveItem("Pose");
         var himself = new ToolStripMenuItem("Let him decide", null, delegate { tryPose = null; Rise(); ChoosePose(); });
         how.DropDownItems.Add(himself); how.DropDownItems.Add(new ToolStripSeparator());
         foreach (var w in Habits.Poses) { string key = w[0]; how.DropDownItems.Add(new ToolStripMenuItem(w[1], null, delegate { tryPose = tryPose == key ? null : key; Rise(); ChoosePose(); }) { Tag = key }); }
         menu.Items.Add(how);
 
-        var weather = new ToolStripMenuItem("Weather");
+        var weather = new AboveItem("Weather");
         var status = new ToolStripMenuItem { Enabled = false };
         var match = new ToolStripMenuItem("Match my weather", null, delegate
         {
@@ -1953,7 +2031,7 @@ class CatWindow : Form
         foreach (var w in Weathers) { string key = w[0]; weather.DropDownItems.Add(new ToolStripMenuItem(w[1], null, delegate { tryWeather = tryWeather == key ? null : key; Play(); ChooseScene(true); }) { Tag = key }); }
         menu.Items.Add(weather);
 
-        var times = new ToolStripMenuItem("Time of day");
+        var times = new AboveItem("Time of day");
         var real = new ToolStripMenuItem("Match the real time", null, delegate { tryTime = null; ChooseScene(true); });
         var moon = new ToolStripMenuItem { Enabled = false };
         times.DropDownItems.Add(moon); times.DropDownItems.Add(real); times.DropDownItems.Add(new ToolStripSeparator());
@@ -1988,7 +2066,7 @@ class CatWindow : Form
         };
         menu.Items.Add(through);
         menu.Items.Add(startup);
-        var updates = new ToolStripMenuItem("Updates");
+        var updates = new AboveItem("Updates");
         var news = new ToolStripMenuItem("What's new", null, delegate { Rise(); ShowNews(News.Latest()); });
         var itself = new ToolStripMenuItem("Update automatically", null, delegate { autoUpdate = !autoUpdate; if (!autoUpdate && found != null) { found = null; Updates.Clear(); } nextLook = DateTime.UtcNow; SaveSettings(); });
         var check = new ToolStripMenuItem("Check for updates now", null, delegate { Look(true); });
@@ -2170,6 +2248,13 @@ static class Native
     public static bool Elevated() // started with "Run as administrator" by someone who normally isn't; where Windows makes no difference, neither does he
     {
         try { int kind, n; using (var me = System.Security.Principal.WindowsIdentity.GetCurrent()) return GetTokenInformation(me.Token, 18, out kind, 4, out n) && kind == 2; } catch { return false; }
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr inside, IntPtr after, string kind, string title);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, int message, IntPtr w, IntPtr l);
+    public static void AskToClose(int process, string title)
+    {
+        int whose; for (var w = FindWindowEx(IntPtr.Zero, IntPtr.Zero, null, title); w != IntPtr.Zero; w = FindWindowEx(IntPtr.Zero, w, null, title)) { GetWindowThreadProcessId(w, out whose); if (whose == process) PostMessage(w, 0x10, IntPtr.Zero, IntPtr.Zero); }
     }
     [DllImport("kernel32.dll")] public static extern bool SetDefaultDllDirectories(uint which);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
